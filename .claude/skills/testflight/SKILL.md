@@ -1,7 +1,7 @@
 ---
 name: testflight
 description: "testflight", "TestFlight build", "send to testers": ship xFractal main (iOS and Mac) to TestFlight through Xcode Cloud. An App Store release is `/release`.
-argument-hint: "[version, e.g. 2.1 — optional; asked when omitted]"
+argument-hint: "[version, e.g. 2.1 — optional; the rule of §4 decides when omitted]"
 allowed-tools: Read, Edit, Write, Bash, AskUserQuestion
 ---
 
@@ -121,22 +121,23 @@ Any other entitlements file or entitlements setting, or any hit of the last comm
 Jean this section must be rewritten for CloudKit (the Production schema check, the Release
 environment check and the CloudKit environments standard of the shared process) before a build.
 
-Ask the version question of §4 now, in one `AskUserQuestion` call, unless `$ARGUMENTS` gave it.
+Nothing else is asked here: the version (§4) follows its rule without a question.
 
 ## 4. Version
 
 The version lives in `CFBundleShortVersionString` of both `xFractal/Info-iOS.plist` and
-`xFractal/Info-MAS.plist`, which always carry the same value. Offer "keep <current>" and the next
-minor (e.g. 2.0 → 2.1). On a bump, right after the answer and before §5's full run (which tests the bump,
+`xFractal/Info-MAS.plist`, which always carry the same value. A bump is the next minor (e.g. 2.0 → 2.1), unless
+`$ARGUMENTS` names the version. On a bump, before §5's full run (which tests the bump,
 uncommitted), change both plists and `MARKETING_VERSION` in
-`xFractal.xcodeproj/project.xcproj` (the project's `build-settings`, read by the release checks) together, and nothing else (not `CFBundleVersion`). It must stay above the live App Store version (2.0 on both platforms).
+`xFractal.xcodeproj/project.xcproj` (the project's `build-settings`, read by the release checks) together, and nothing else (not `CFBundleVersion`). It must stay above the live App Store version (`app-store status --app xFractal-iOS`, both platforms).
 
-State the version in your first message after the answer; `git tag -l "v<version>"` must be empty.
+State the version in your first message; `git tag -l "v<version>"` must be empty.
 
 The version belongs to the next App Store release, not to one build (this repo has `/release`):
-recommend a bump only when the current version already shipped to the App Store (it has its
-`v<version>` tag — or is 2.0, which shipped untagged); otherwise recommend keeping it, so every
-TestFlight build until `/release` shares that version. `/release` tags the version, never this skill.
+bump only when the current version already has its `v<version>` tag (it shipped; 2.0 shipped untagged and counts
+as shipped too); otherwise keep it, so every TestFlight build until `/release` shares that version. Apply the rule
+without asking Jean (his decision, 2026-12-24): a version in `$ARGUMENTS` is the only override, and the report
+(§10) says which version went out and whether it was kept or bumped. `/release` tags the version, never this skill.
 
 ## 5. Test gate
 
@@ -307,7 +308,7 @@ App Store is a separate step (RELEASING.md, the `app-store` tool), done only whe
 The skill is **done once `testflight` is pushed**. Do not wait for Xcode Cloud: no polling, no
 background watcher, no "still running" check-ins. Report right away:
 
-- the release commit's sha, the range that went out, the version;
+- the release commit's sha, the range that went out, the version, and whether §4's rule kept or bumped it;
 - the §5 test gate's result on that tree: each part's summary line (tests run, warnings);
 - the coverage gate's line per group (measured, minimum), naming any group a whole percent above its minimum;
 - that pushing `testflight` started the archive, and where to follow it: App Store Connect ▸ the

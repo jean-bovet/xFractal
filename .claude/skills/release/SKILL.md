@@ -66,9 +66,9 @@ git show <candidate>:xFractal/Info-iOS.plist | grep -A1 CFBundleShortVersionStri
 git show <candidate>:xFractal/Info-MAS.plist | grep -A1 CFBundleShortVersionString   # must match
 ```
 
-It must be above the live App Store version (`app-store status`; 2.0 on both platforms).
-
-Read the candidate's version, then:
+Read the candidate's version. It must be above the live App Store version, and match the version being
+prepared there when one already exists (`app-store status --app xFractal-iOS`, on both platforms); otherwise
+stop. Then:
 
 ```bash
 git rev-parse -q --verify "v<version>^{commit}"       # the version's tag, if any
