@@ -144,7 +144,7 @@ report 0 problems (the Mac set: `--platform MAC_OS --families mac`).
   only the slides' captures in each other store language, right before rendering the slides (`scripts/snapshot-gallery.sh
   --only <the slides' captures> --lang fr,de`, the same for each device family). Never a full gallery in another
   language.
-- `"device"` per phone: `"iphone"` (the default), `"ipad"` (a thin uniform bezel, no island: the iPad set, 2048 x 2732,
+- `"device"` per phone: `"iphone"` (the default), `"ipad"` (a thin uniform bezel, no island: the iPad set, 2064 x 2752,
   `APP_IPAD_PRO_3GEN_129`, from an iPad gallery pass), `"duo"` (the iPhone Duo's inner display: an open book with a thin
   bezel and a hinge line, no island; the inner set, 2853 x 2007, from a `--device duo` gallery pass), `"duo-outer"` (its
   outer display: the iPhone rim with the Duo's asymmetric corners, no island; the outer set, 1398 x 2034, from the
