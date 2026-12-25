@@ -1,6 +1,10 @@
 # Issue #24: the preview gallery moves to the shared folder layout (one page, one full check)
 
-Revision 1. Status: planned, not implemented. Scope: the six boxes of the issue. Scripts, their tests, one slides
+Revision 2 (after review round 1, codex: a PNG at the top is reported, never deleted by the migration; the Mac windows
+and the artwork are judged against the names the store slides use; an English gallery always lists every scenario, so
+three partial galleries cannot pass the full check; coverage is `iphone/en` only; the artwork and the Mac pass follow
+`PREVIEW_GALLERY_OUT`; the landing command renders French and the Mac before the full check). Revision 1.
+Status: planned, not implemented. Scope: the six boxes of the issue. Scripts, their tests, one slides
 file, skills and docs; no app code, no Swift. The pull request says `Closes #24`.
 
 ## Problem
@@ -58,13 +62,17 @@ and lose their own pages.
      before a migration, in the rest of an interrupted one, or after an older copy of the script ran again, and in all
      three it is the newer one. The folder's `index.html` is deleted, then the folder removed when empty;
    - `index.html` in every `<iphone|ipad|duo>/<lang>/` is deleted (only the top page remains);
-   - `*.png` and `manifest.json` at the top are deleted: the pre-language layout, which `do_import` already deletes on
-     an English import (`preview-gallery.py:175-179`; that block moves here).
+   - `manifest.json` at the top is deleted (the pre-language layout). A `*.png` at the top is **not** deleted: the
+     full check reports it as stray. The English import's cleanup of the top (`preview-gallery.py:175-179`) goes.
    It prints one line when it moved or deleted something (`migrated the flat gallery: <n> file(s) moved, <k> old
    page(s) removed`) and nothing otherwise. `mac/` and `artwork/` are not touched.
 3. **Import.** `do_import(source, partial, platform, lang)` keeps its logic (`preview-gallery.py:168-227`) on
    `gallery_dir(platform, lang)`: a full import clears that folder's images, manifest and calibration and keeps its
-   `coverage.json`; a partial one merges as today. It ends by rebuilding the top page.
+   `coverage.json`; a partial one merges as today, with one change: a first partial import into an **English** folder
+   keeps every entry of the run's manifest (the snapshot test writes all of them), not only the rendered ones
+   (`preview-gallery.py:182-185`; other languages keep the filter). An English manifest is therefore always the whole
+   scenario list, the page shows the cards not rendered yet as missing, and the full check fails on them. It ends by
+   rebuilding the top page.
 4. **One page**, `build_page(base)`, written to `base/index.html` from what is on disk: every
    `<device>/<lang>/manifest.json`, and the PNGs of `mac/<lang>/`. It reuses today's card markup, appearance switch
    and stylesheet (`preview-gallery.py:235-343`), with:
@@ -99,16 +107,22 @@ and lose their own pages.
      - a language folder's slug that its device's English manifest does not have is `iphone/fr: no longer a scenario:
        <slug>`;
      - every PNG under `previews/` (`rglob`) lies in a `<device>/<lang>/` folder with a manifest, in `mac/<lang>/` or
-       in `artwork/`: anything else (the top, a device folder outside a language, a flat `fr/` an old script wrote
-       after the migration, an unknown folder) is `stray image (no gallery): <relative path>`.
+       in `artwork/`: anything else (the top, a device folder outside a language, an unknown folder) is `stray image
+       (no gallery): <relative path>`;
+     - a PNG in `mac/<lang>/` or `artwork/` must be one the store slides name: the `capture` and `backgroundImage`
+       values that start with `mac/` or `artwork/` in `AppStore/*.json` (`mac/mac-mandelbrot`,
+       `artwork/mandelbrot-header`, …; `PREVIEW_GALLERY_SLIDES`, a folder, replaces `AppStore/` in the contract tests,
+       as `PREVIEW_GALLERY_SCENARIOS` does for the scenario files). Another one is `stray image (no slide names it):
+       mac/en/x.png`. A named one that is absent is not a failure (the Mac pass and the artwork are optional).
      Problems are printed with their folder (`  ipad/en: missing: x.dark.png`). Line: `CHECK OK [en]: <n> cards on
      iphone, ipad and duo, light and dark complete and correctly rendered` (`<n>` the English cards of the three
      devices, 78 today), then `also checked: iphone/fr (8 cards), …, mac/en (4 windows)` when there is more, then each
      skipped card as `<device>/<lang>/<slug> skipped: <why>`. `CHECK FAILED [en] (<k>):` otherwise.
-   - The Mac windows and the artwork are shown and counted, not judged: they are store captures with no manifest
-     and no light and dark pair (decision below).
-6. **Coverage.** `--coverage` writes `gallery_dir(platform or iphone, lang)/coverage.json` as today and rebuilds the
-   top page.
+   - The Mac windows and the artwork get that one rule (no unknown PNG) and none of the image rules: they are store
+     captures with no manifest and no light and dark pair (decision below).
+6. **Coverage.** `--coverage` writes `iphone/en/coverage.json`, the one file the page reads, and rebuilds the top
+   page; with `--platform` other than `iphone` or `--lang` other than `en` it exits 2 (the coverage is the app's, not a
+   device's or a language's).
 
 ### `scripts/snapshot-gallery.sh`
 
@@ -130,11 +144,13 @@ and lose their own pages.
    exits 2 (one simulator is not three; name the device); `--keep-booted` is not passed on (fallback: the next pass
    would wait for the simulator left booted).
 4. The page that opens is `${PREVIEW_GALLERY_OUT:-$ROOT/previews}/index.html` (`:507-510`).
-5. `--device` stays `iphone` by default (decision below). The header comment is rewritten to the new paths.
+5. The artwork goes to `${PREVIEW_GALLERY_OUT:-$ROOT/previews}/artwork` (`:455-456`, today always `$ROOT/previews`),
+   so every writer and the page share one top folder.
+6. `--device` stays `iphone` by default (decision below). The header comment is rewritten to the new paths.
 
 ### `scripts/snapshot-mac.sh`
 
-`previews/mac/<lang>/` is unchanged. Before it writes a language's windows the script deletes that folder's `*.png`
+`previews/mac/<lang>/` is unchanged, under `${PREVIEW_GALLERY_OUT:-$ROOT/previews}` (`snapshot-mac.sh:41`). Before it writes a language's windows the script deletes that folder's `*.png`
 (a renamed window leaves no stray), and it ends with `python3 scripts/preview-gallery.py --page`, so the Mac shows on
 the page.
 
@@ -180,7 +196,12 @@ English in `en/`), so only the captures folder changes:
 - **Prefixing the slides' captures with `iphone/`** so the bare `app-store-screenshots` keeps working: the skill's
   `only()` builds the `--only` list from those names, which must stay bare slugs. One option on the command is smaller.
 - **A manifest for the Mac windows and the artwork** so the check can judge them: a new file format for four windows
-  and two images that the store slides already fail on when one is missing.
+  and two images. The store slides already name them, so the check reads the names there (review round 1).
+- **Deleting a PNG found at the top** (today's English import does): the layout rule wants it reported, and a
+  migration that deletes it hides it from the check (review round 1).
+- **Leaving the signals of `--device all` to `scripts/gallery-lock.py`** (review round 1): the holder signals its one
+  child, the parent run, which must still pass the signal to the pass it started and wait for that pass's lease
+  release. The parent reuses the script's own rule for a repeated signal, nothing more.
 
 ## Test plan
 
@@ -204,9 +225,13 @@ messages. New or rewritten:
 - `MigrationTests.test_a_flat_file_replaces_the_one_already_moved`: the same name on both sides → the flat bytes win.
 - `MigrationTests.test_device_folders_lose_their_pages_and_keep_their_files`: `ipad/en/index.html` deleted, its PNGs
   and manifest byte-identical; `mac/en/x.png` and `artwork/bg.png` untouched.
-- `MigrationTests.test_the_pre_language_root_layout_is_removed`: replaces
-  `EnglishFolderTests.test_english_import_removes_the_old_root_layout` (root `*.png` and `manifest.json` deleted by any
-  command; the top `index.html` is rebuilt, not "old").
+- `MigrationTests.test_a_png_at_the_top_is_kept_and_reported`: replaces
+  `EnglishFolderTests.test_english_import_removes_the_old_root_layout`: after an import the top `manifest.json` is
+  gone, the top `index.html` is the new page, `board-julia.png` at the top is still there and the full check names it
+  stray.
+- `ImportTests.test_first_partial_import_in_english_lists_every_scenario` (the manifest holds the three entries, one
+  rendered; the partial check of the rendered one passes); `test_first_partial_import_keeps_rendered_only` now imports
+  with `--lang fr`.
 - `MigrationTests.test_every_command_migrates`: `--check`, `--coverage`, `--page` each migrate a flat gallery.
 - `PageTests.test_one_page_shows_every_device_and_language`: imports on three devices, French on two, a Mac PNG →
   one page with the four device sections, links `ipad/fr/<slug>.png` that exist on disk, the language picker listing
@@ -219,12 +244,19 @@ messages. New or rewritten:
 - `FullCheckTests.test_language_folders_are_judged_too`: a French folder missing an image fails the full check; a
   complete one is listed on the `also checked:` line.
 - `FullCheckTests.test_devices_must_name_the_same_scenarios` and `test_a_language_slug_that_is_no_longer_a_scenario_fails`.
-- `FullCheckTests.test_a_png_outside_the_galleries_is_stray`: at the top, in `ipad/`, in a flat `fr/` with no
-  manifest written after the migration ran, in `watch/en/`; `mac/en/x.png` and `artwork/bg.png` are not.
+- `FullCheckTests.test_a_png_outside_the_galleries_is_stray`: at the top, in `ipad/`, in `watch/en/`.
+- `FullCheckTests.test_mac_and_artwork_pngs_must_be_named_by_a_slide`: with a scratch slides folder naming
+  `mac/mac-hero` and `artwork/bg`, `mac/en/mac-hero.png`, `mac/fr/mac-hero.png` and `artwork/bg.png` pass, `mac/en/x.png`
+  and `artwork/y.png` are stray, and the check passes with no Mac or artwork file at all.
+- `FullCheckTests.test_three_partial_english_galleries_fail`: `--partial` imports of one scenario on the three devices
+  → the full check fails with the two missing pairs of each device (the manifests match, the galleries are not
+  complete).
 - `FullCheckTests.test_skipped_cards_are_named_with_their_folder`, `test_lang_is_refused_with_the_full_check`.
 - `PartialCheckTests`: the lines gain `on iphone` / `on ipad`; `test_a_device_pass_is_a_partial_check`
   (`--check --platform ipad` passes with no iPhone or Duo gallery).
-- `CoverageTests`: the section is read from the top page; `test_full_import_keeps_coverage` unchanged in meaning.
+- `CoverageTests`: the section is read from the top page; `test_full_import_keeps_coverage` unchanged in meaning;
+  `test_coverage_is_the_iphone_english_file_only` (`--coverage X --platform ipad` and `--lang fr` exit 2 and write
+  nothing).
 
 `scripts/test_snapshot_gallery.sh` (step 2). The stub paths move to `previews/iphone/en`, `previews/ipad/en`,
 `previews/duo/en`, `previews/iphone/fr`; the page assertions become "the only page is `previews/index.html`" and
@@ -241,13 +273,17 @@ messages. New or rewritten:
 - `pool_all_only` (new): `--device all --only board` ends each pass with its partial line and runs no full check.
 - `pool_all_pass_fails` (new): the iPad pass's test fails → exit 1, the iPad lease released, no Duo acquire, no full
   check.
-- `pool_all_full_check_fails` (new): a stray PNG at the top of `previews/` → three passes pass, exit 1,
-  `CHECK FAILED [en]`.
+- `pool_all_full_check_fails` (new): a stray PNG at the top of `previews/` → three passes pass, the PNG is still
+  there, exit 1, `CHECK FAILED [en]` naming it.
+- `pool_artwork_follows_the_output_root` (new): the test is given `XFRACTAL_ARTWORK_DIR=$T/previews/artwork`.
 - `pool_all_signalled_term_test`, `pool_all_signalled_int_build` (new): a signal during the second pass → that pass's
   lease released, no third acquire, exit 143 / 130, the lock free and its holder line empty afterwards.
 - `pool_all_holder_line` (new): during the second pass the lock file names the parent's pid, not the child's.
 - `pool_all_given_udid`, `pool_all_shutdown` (new): exit 2, nothing leased.
 - `all_fallback` (new, no pool): each pass boots and shuts down its own simulator, one at a time.
+
+`scripts/snapshot-mac.sh` has no stub test and gets none (it is 58 lines around one hosted `xcodebuild`): its changed
+lines (the output root, the cleared folder, the page) are proved by the real run in the landing command.
 
 Step 3 has no test of its own (wording and one slides path); the landing command's real render covers the path.
 
@@ -255,16 +291,20 @@ Landing command, in the worktree (the Mac suite and the warnings gate of `gates.
 changes):
 
 ```sh
-python3 -m unittest discover -s scripts -p 'test_preview_gallery.py' && scripts/test_snapshot_gallery.sh && scripts/snapshot-gallery.sh --device all --no-open && scripts/snapshot-gallery.sh --only board-julia-spiral-chromatic --lang fr --no-open && app-store-screenshots --captures previews/iphone --locale en-US,fr-FR --no-open && app-store-screenshots --config AppStore/search-results.json --no-open
+python3 -m unittest discover -s scripts -p 'test_preview_gallery.py' && scripts/test_snapshot_gallery.sh && scripts/snapshot-gallery.sh --only board-julia-spiral-chromatic --lang fr --no-open && scripts/snapshot-mac.sh && scripts/snapshot-gallery.sh --device all --no-open && test -f previews/iphone/fr/board-julia-spiral-chromatic.png && test -f previews/mac/en/mac-mandelbrot.png && grep -q 'mac/en/mac-mandelbrot.png' previews/index.html && app-store-screenshots --captures previews/iphone --locale en-US,fr-FR --no-open && app-store-screenshots --config AppStore/screenshots-mac.json --locale en-US --no-open && app-store-screenshots --config AppStore/search-results.json --no-open
 ```
 
-It must print `all lifecycle checks passed`, `CHECK OK [en]: 78 cards on iphone, ipad and duo`, and both renders must
-exit 0 (French falls back to English for the slides not rendered in French; the search artwork needs
-`previews/artwork/`, which the iPhone pass of the full run writes). Devices: the pool's `iphone`, `ipad` and `duo`.
-Before it, once, the migration on a real gallery: copy (read only) the main checkout's flat `previews/` into the
-worktree, run `python3 scripts/preview-gallery.py --page`, and read the page in a browser, light and dark, with the
-language picker on French and on Arabic: this by-hand look is the only check of the page's appearance, which no test
-can judge. Nothing is uploaded.
+The French capture and the Mac windows are rendered first, so the full check of `--device all` is the last check and
+follows the last import. It must print `all lifecycle checks passed` and `CHECK OK [en]: 78 cards on iphone, ipad and
+duo` with `iphone/fr` and `mac/en (4 windows)` on its `also checked:` line, and the three renders must exit 0. The
+French slide takes `iphone/fr/board-julia-spiral-chromatic` because that file exists (the `test -f`) and the renderer
+prefers the language folder (`localizedCapture`, tested in the tool); the other French slides fall back to English,
+which is expected here. The search artwork needs `previews/artwork/`, which the iPhone pass of the full run writes.
+Devices: the pool's `iphone`, `ipad` and `duo`, and this Mac (a Retina display, the Mac app closed: `pgrep -x xFractal`
+prints nothing). Before it, once, the migration on a real gallery: copy (read only) the main checkout's flat
+`previews/` into the worktree, run `python3 scripts/preview-gallery.py --page`, and read the page in a browser, light
+and dark, with the language picker on French and on Arabic: this by-hand look is the only check of the page's
+appearance, which no test can judge. Nothing is uploaded.
 
 ## Invariants
 
@@ -307,8 +347,10 @@ can judge. Nothing is uploaded.
   skill puts the full check. Leaving it on the iPhone alone (ending with the partial line) is the alternative.
 - The full check requires English on the three simulator devices and judges every other language folder it finds; it
   does not require a language to exist (a review run renders one device in one language).
-- The Mac windows and the artwork are on the page and counted, not required and not judged (no manifest, no dark
-  pair; the Mac pass needs a Retina display and the Mac app closed).
+- The Mac windows and the artwork are not required (the Mac pass needs a Retina display and the Mac app closed); the
+  ones present must be named by a store slide. The Mac windows are on the page.
+- An English gallery lists every scenario from its first import, partial or not; a language folder lists what was
+  rendered.
 - A whole-device pass prints the partial line, as the skill names it ("that platform's partial check"); the device is
   on every partial line.
 - The gate line keeps its prefix `CHECK OK [en]: <n> cards`, `<n>` now the English cards of the three devices.
