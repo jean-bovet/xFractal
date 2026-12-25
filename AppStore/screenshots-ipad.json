@@ -1,7 +1,7 @@
 {
   "displayType": "APP_IPAD_PRO_3GEN_129",
-  "width": 2048,
-  "height": 2732,
+  "width": 2064,
+  "height": 2752,
   "locales": [
     "en-US",
     "fr-FR",
@@ -70,7 +70,7 @@
         {
           "capture": "board-mandelbrot-first-launch",
           "device": "ipad",
-          "style": "left:-30px; top:330px; transform: perspective(5200px) rotateX(16deg) rotateY(-22deg) rotateZ(8deg) scale(.58);"
+          "style": "left:-22px; top:330px; transform: perspective(5200px) rotateX(16deg) rotateY(-22deg) rotateZ(8deg) scale(.58);"
         }
       ]
     },
@@ -152,7 +152,7 @@
         {
           "capture": "board-mandelbrot-deep-zoom-chromatic",
           "device": "ipad",
-          "style": "left:964px; top:420px; transform: perspective(5200px) rotateX(14deg) rotateZ(70deg) scale(.62);"
+          "style": "left:980px; top:420px; transform: perspective(5200px) rotateX(14deg) rotateZ(70deg) scale(.62);"
         }
       ]
     },
@@ -210,17 +210,17 @@
         {
           "capture": "board-newton",
           "device": "ipad",
-          "style": "left:-470px; top:560px; transform: perspective(5200px) rotateY(26deg) rotateZ(-10deg) scale(.42);"
+          "style": "left:-462px; top:560px; transform: perspective(5200px) rotateY(26deg) rotateZ(-10deg) scale(.42);"
         },
         {
           "capture": "board-multibrot",
           "device": "ipad",
-          "style": "left:330px; top:560px; transform: perspective(5200px) rotateY(-26deg) rotateZ(10deg) scale(.42);"
+          "style": "left:338px; top:560px; transform: perspective(5200px) rotateY(-26deg) rotateZ(10deg) scale(.42);"
         },
         {
           "capture": "board-julia",
           "device": "ipad",
-          "style": "left:-60px; top:420px; transform: perspective(5200px) rotateX(8deg) scale(.48);"
+          "style": "left:-52px; top:420px; transform: perspective(5200px) rotateX(8deg) scale(.48);"
         }
       ]
     },
@@ -278,7 +278,7 @@
         {
           "capture": "controls-julia-large.dark",
           "device": "ipad",
-          "style": "left:-30px; top:330px; transform: perspective(5200px) rotateX(14deg) rotateY(-18deg) rotateZ(6deg) scale(.58);"
+          "style": "left:-22px; top:330px; transform: perspective(5200px) rotateX(14deg) rotateY(-18deg) rotateZ(6deg) scale(.58);"
         }
       ]
     }
