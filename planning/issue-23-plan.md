@@ -1,6 +1,8 @@
 # Issue #23: the iPad App Store screenshots are rendered at 2064 x 2752
 
-Revision 1. Status: planned, not implemented. Scope: the first three boxes of the issue. The fourth box (uploading the
+Revision 2 (after review round 1, codex: the output folder is created first; the landing command fails on a wrong
+size and covers the two doc lines; headline sizes compared per locale and slide; the vertical claim corrected; all
+eleven locales on the contact sheets). Status: planned, not implemented. Scope: the first three boxes of the issue. The fourth box (uploading the
 new iPad set) is Jean's, at the next screenshot update: this plan uploads nothing and writes nothing to App Store
 Connect, and its pull request says `Refs #23`, never `Closes #23`.
 
@@ -48,8 +50,10 @@ The smallest change that keeps every slide as it looks today:
    | families | board-julia | -60px | -52px | +8: centre 1032 = 2064 / 2 |
    | controls | controls-julia-large.dark | -30px | -22px | +8 |
 
-   Vertically nothing moves: headlines and iPads are placed from the top, and the 20 extra pixels land at the bottom
-   edge, under iPads that already run to or past it. The contact sheet (test plan) is where this is confirmed.
+   Vertically nothing moves: headlines and iPads are placed from the top, so the 20 extra pixels land at the bottom
+   edge. An iPad that runs past the bottom shows 20 px more of itself; one that ends above it (the centred Julia
+   iPad ends near y = 2540) gets 20 px more background below, 212 px instead of 192. The contact sheet (test plan)
+   is where this is judged; a slide that reads bottom-heavy gets `top` + 10 px (half the growth).
 3. The two lines that still say `2048 x 2732` say `2064 x 2752`: `.claude/skills/app-store-screenshots/SKILL.md:67`
    and `docs/app-store-screenshots.md:18`. Nothing else in the repo names the old size (checked with
    `grep -rnE "2048|2732"`: the other hits are the 2048-iteration deep-zoom fixture, unrelated).
@@ -84,30 +88,40 @@ All output goes under `.build/issue-23/` (gitignored). `previews/` is gitignored
    `.dark` one included). A different size is a blocker: stop and report, do not resize.
    The other languages' captures are not rendered: a locale without its own capture shows the English one (the
    renderer's rule), which is enough to judge layout. Jean's next screenshot update renders them as the skill says.
-2. **Before** (on the untouched config, before step 1's edit):
+2. **Before** (on the untouched config, before step 1's edit): `mkdir -p .build/issue-23` first (the log's folder
+   does not exist in a fresh workspace), then
    `app-store-screenshots --config AppStore/screenshots-ipad.json --captures previews/ipad --out .build/issue-23/before --no-open > .build/issue-23/before.log`.
 3. **After** (same command, `--out .build/issue-23/after`, log `after.log`), then:
    - the render exits 0 and prints `5 screenshots` for each of the 11 locales (55 files);
    - every file is 2064 x 2752: `sips -g pixelWidth -g pixelHeight .build/issue-23/after/*/*.png` shows no other size;
-   - `grep "shrunk" after.log` lists no line that `before.log` does not have (16 px more room: it can only lose lines);
-   - contact sheets, one look each, never the 55 PNGs one by one:
-     `contact-sheet .build/issue-23/before/en-US -o .build/issue-23/before-en.png` and the same for `after`, compared
-     side by side; then `after` for `de-DE` (the longest headlines), `ja`, `ar-SA` and `he` (right to left). On each:
-     no headline or sub-line cut or touching an edge; each iPad cut only where it was cut before; the deep-zoom pair's
-     two halves meet across the seam (files `02-…-a` and `03-…-b` side by side); the centred Julia iPad is centred.
-     One full-size PNG (the pair's two halves) may be read to check the seam, no more.
+   - headline sizes, per locale and slide (`grep "shrunk"` of both logs; a line reads
+     `[<locale>] <slide>: headline shrunk to <n>px to fit`): no locale and slide has a smaller size after than before
+     (absent = the full 148 px). A size that grew, or a line that disappeared, is the expected effect of 16 px more
+     room, not a failure;
+   - contact sheets of all eleven locales, never the 55 PNGs one by one:
+     `contact-sheet .build/issue-23/after/* -o .build/issue-23/after.png` (55 images: three sheets) and the same for
+     `before`, compared sheet by sheet. On each: no headline or sub-line cut, wrapped differently or touching an edge;
+     each iPad cut only where it was cut before; the deep-zoom pair's two halves meet across the seam (files `02-…-a`
+     and `03-…-b` side by side); the centred Julia iPad is centred and not bottom-heavy. One full-size PNG pair (the
+     deep-zoom halves) may be read to check the seam, no more.
    A slide that looks worse than before gets its `left`/`top` adjusted in the config and rendered again; say which in
    the report.
-4. **Docs step:** `git diff --check`; `grep -rnE "2048 ?x ?2732" .` (outside `.git`, `.build`, this plan) prints
-   nothing.
+4. **Docs step:** `git diff --check`;
+   `grep -nE "2048 ?x ?2732" .claude/skills/app-store-screenshots/SKILL.md docs/app-store-screenshots.md` prints
+   nothing (the only two files that named the size).
 
-Landing command (the whole check, on the final tree; no `xcodebuild`, because nothing compiled changed):
+Landing command (on the final tree; it fails on a missing file, a wrong size or a leftover old size; no `xcodebuild`,
+because nothing compiled changed; the contact-sheet look above is the part no command makes):
 
 ```sh
-app-store-screenshots --config AppStore/screenshots-ipad.json --captures previews/ipad --out .build/issue-23/after --no-open && sips -g pixelWidth -g pixelHeight .build/issue-23/after/*/*.png | grep -E "pixel(Width|Height)" | sort | uniq -c
+app-store-screenshots --config AppStore/screenshots-ipad.json --captures previews/ipad --out .build/issue-23/after --no-open \
+  && [ "$(ls .build/issue-23/after/*/*.png | wc -l | tr -d ' ')" = 55 ] \
+  && ! sips -g pixelWidth -g pixelHeight .build/issue-23/after/*/*.png | grep -E "pixel(Width|Height)" | grep -vE "pixelWidth: 2064|pixelHeight: 2752" \
+  && ! grep -nE "2048 ?x ?2732" .claude/skills/app-store-screenshots/SKILL.md docs/app-store-screenshots.md \
+  && git diff --check main...HEAD && echo "ISSUE 23 OK"
 ```
 
-Expected: `55 pixelHeight: 2752` and `55 pixelWidth: 2064`, nothing else.
+Expected last line: `ISSUE 23 OK`.
 
 ## Invariants
 
@@ -133,7 +147,8 @@ Expected: `55 pixelHeight: 2752` and `55 pixelWidth: 2064`, nothing else.
 
 - Shift the iPads 8 px (16 px on the pair) rather than leave the layout as it falls: keeps the seam and the centring
   exact; six numbers.
-- `top` values unchanged: 20 px over 2752 is below what the eye sees, and everything is anchored from the top.
+- `top` values unchanged unless the contact sheet says otherwise: 20 px over 2752 (0.7 %), everything anchored from
+  the top; the fallback is `top` + 10 px on the slide concerned.
 - `displayType` unchanged (see Design).
 - English captures only for the check; localized captures and the upload belong to the next screenshot update.
 - No XCTest run and no Mac build in the gate: no compiled target reads the changed files.
