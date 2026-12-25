@@ -3,7 +3,10 @@
 Revision 2 (after review round 1, codex: a PNG at the top is reported, never deleted by the migration; the Mac windows
 and the artwork are judged against the names the store slides use; an English gallery always lists every scenario, so
 three partial galleries cannot pass the full check; coverage is `iphone/en` only; the artwork and the Mac pass follow
-`PREVIEW_GALLERY_OUT`; the landing command renders French and the Mac before the full check). Revision 1.
+`PREVIEW_GALLERY_OUT`; the landing command renders French and the Mac before the full check). Revision 3 (after
+review round 2, codex: every import writes the scenario list, `scenarios.json`, and the full check holds each English
+gallery to it, so a migrated or `--only`-built gallery cannot pass; the first-partial filter is as before;
+`snapshot-mac.sh` gets a stub test of its three changes). Revision 1.
 Status: planned, not implemented. Scope: the six boxes of the issue. Scripts, their tests, one slides
 file, skills and docs; no app code, no Swift. The pull request says `Closes #24`.
 
@@ -36,7 +39,8 @@ file, skills and docs; no app code, no Swift. The pull request says `Closes #24`
 ```
 previews/
   index.html                        the only page: every device, every language rendered
-  iphone/<lang>/                    <slug>.png, <slug>.dark.png, manifest.json, coverage.json, calibration.json
+  iphone/<lang>/                    <slug>.png, <slug>.dark.png, manifest.json, scenarios.json, calibration.json
+                                    (and coverage.json in iphone/en/)
   ipad/<lang>/                      the same
   duo/<lang>/                       the same
   mac/<lang>/<window>.png           the Mac windows (snapshot-mac.sh), PNGs only
@@ -68,11 +72,11 @@ and lose their own pages.
    page(s) removed`) and nothing otherwise. `mac/` and `artwork/` are not touched.
 3. **Import.** `do_import(source, partial, platform, lang)` keeps its logic (`preview-gallery.py:168-227`) on
    `gallery_dir(platform, lang)`: a full import clears that folder's images, manifest and calibration and keeps its
-   `coverage.json`; a partial one merges as today, with one change: a first partial import into an **English** folder
-   keeps every entry of the run's manifest (the snapshot test writes all of them), not only the rendered ones
-   (`preview-gallery.py:182-185`; other languages keep the filter). An English manifest is therefore always the whole
-   scenario list, the page shows the cards not rendered yet as missing, and the full check fails on them. It ends by
-   rebuilding the top page.
+   `coverage.json`; a partial one merges as today, the first-partial filter included. One addition: every import,
+   full or partial, writes `scenarios.json` beside the manifest: the slugs of the run's own manifest, which lists
+   every scenario whatever `--only` rendered (`GalleryTests/SnapshotGalleryTests.swift:100-134` appends an entry for
+   each scenario, selected or not). It is the scenario list the full check holds an English gallery to; a full import
+   replaces it. It ends by rebuilding the top page.
 4. **One page**, `build_page(base)`, written to `base/index.html` from what is on disk: every
    `<device>/<lang>/manifest.json`, and the PNGs of `mac/<lang>/`. It reuses today's card markup, appearance switch
    and stylesheet (`preview-gallery.py:235-343`), with:
@@ -102,10 +106,14 @@ and lose their own pages.
        --device duo)` otherwise;
      - every `<device>/<lang>/` folder that has a manifest, English or not, is judged by `check_gallery` against its
        own manifest (a language folder holds the store captures only, so its manifest is its scenario list);
-     - the three English manifests name the same scenarios: `ipad/en: scenario not in this gallery: <slug>` (a device
-       whose gallery predates a new scenario);
-     - a language folder's slug that its device's English manifest does not have is `iphone/fr: no longer a scenario:
-       <slug>`;
+     - each English folder is complete against its scenario list: without a `scenarios.json` it is `ipad/en: imported
+       before the layout change, render it again (scripts/snapshot-gallery.sh --device ipad)` (a migrated gallery,
+       which may be a partial one: nothing in an old manifest tells); a slug of `scenarios.json` that the manifest
+       lacks is `ipad/en: not rendered: <slug>` (a gallery made of `--only` runs);
+     - the three English `scenarios.json` name the same scenarios: `ipad/en: scenario not in this gallery: <slug>` (a
+       device whose gallery predates a new scenario);
+     - a language folder's slug that its device's English `scenarios.json` does not have is `iphone/fr: no longer a
+       scenario: <slug>`;
      - every PNG under `previews/` (`rglob`) lies in a `<device>/<lang>/` folder with a manifest, in `mac/<lang>/` or
        in `artwork/`: anything else (the top, a device folder outside a language, an unknown folder) is `stray image
        (no gallery): <relative path>`;
@@ -229,9 +237,12 @@ messages. New or rewritten:
   `EnglishFolderTests.test_english_import_removes_the_old_root_layout`: after an import the top `manifest.json` is
   gone, the top `index.html` is the new page, `board-julia.png` at the top is still there and the full check names it
   stray.
-- `ImportTests.test_first_partial_import_in_english_lists_every_scenario` (the manifest holds the three entries, one
-  rendered; the partial check of the rendered one passes); `test_first_partial_import_keeps_rendered_only` now imports
-  with `--lang fr`.
+- `ImportTests.test_every_import_writes_the_scenario_list`: a full import and a first partial one (one scenario
+  rendered of three) both leave a `scenarios.json` with the three slugs; the partial manifest still holds one entry.
+- `MigrationTests.test_a_migrated_gallery_fails_the_full_check_until_rendered_again`: three legacy English galleries
+  (a flat iPhone one, `ipad/en`, `duo/en`), each a matching manifest of one scenario with its pair and no
+  `scenarios.json` → the full check fails with `imported before the layout change` for each device; the partial
+  check of that scenario still passes.
 - `MigrationTests.test_every_command_migrates`: `--check`, `--coverage`, `--page` each migrate a flat gallery.
 - `PageTests.test_one_page_shows_every_device_and_language`: imports on three devices, French on two, a Mac PNG →
   one page with the four device sections, links `ipad/fr/<slug>.png` that exist on disk, the language picker listing
@@ -249,8 +260,8 @@ messages. New or rewritten:
   `mac/mac-hero` and `artwork/bg`, `mac/en/mac-hero.png`, `mac/fr/mac-hero.png` and `artwork/bg.png` pass, `mac/en/x.png`
   and `artwork/y.png` are stray, and the check passes with no Mac or artwork file at all.
 - `FullCheckTests.test_three_partial_english_galleries_fail`: `--partial` imports of one scenario on the three devices
-  → the full check fails with the two missing pairs of each device (the manifests match, the galleries are not
-  complete).
+  → the full check fails with `not rendered: <slug>` for the two other scenarios of each device (the manifests
+  match, the galleries are not complete).
 - `FullCheckTests.test_skipped_cards_are_named_with_their_folder`, `test_lang_is_refused_with_the_full_check`.
 - `PartialCheckTests`: the lines gain `on iphone` / `on ipad`; `test_a_device_pass_is_a_partial_check`
   (`--check --platform ipad` passes with no iPhone or Duo gallery).
@@ -282,8 +293,13 @@ messages. New or rewritten:
 - `pool_all_given_udid`, `pool_all_shutdown` (new): exit 2, nothing leased.
 - `all_fallback` (new, no pool): each pass boots and shuts down its own simulator, one at a time.
 
-`scripts/snapshot-mac.sh` has no stub test and gets none (it is 58 lines around one hosted `xcodebuild`): its changed
-lines (the output root, the cleared folder, the page) are proved by the real run in the landing command.
+`scripts/test_snapshot_mac.sh` (new, step 2; `snapshot-mac.sh` had no test). A stub `xcodebuild` first on a PATH of
+the stubs and the system directories (no `buildlock`, as in the lifecycle tests) prints two `mac-gallery-png <name>
+<base64>` windows; `PREVIEW_GALLERY_OUT` is a temp folder holding a stale `mac/en/old.png`. Cases:
+`writes_under_the_output_root` (the two PNGs are in `$T/previews/mac/en/`, nothing is written under the checkout's
+`previews/`), `clears_the_language_folder_first` (`old.png` is gone; a `mac/fr/keep.png` of another language stays),
+`rebuilds_the_page` (`$T/previews/index.html` links `mac/en/<name>.png` when the script ends), `fails_without_a_png`
+(a log with no window: exit 1, as today). It joins the script tests of `gates.md` and `AGENTS.md`.
 
 Step 3 has no test of its own (wording and one slides path); the landing command's real render covers the path.
 
@@ -291,7 +307,7 @@ Landing command, in the worktree (the Mac suite and the warnings gate of `gates.
 changes):
 
 ```sh
-python3 -m unittest discover -s scripts -p 'test_preview_gallery.py' && scripts/test_snapshot_gallery.sh && scripts/snapshot-gallery.sh --only board-julia-spiral-chromatic --lang fr --no-open && scripts/snapshot-mac.sh && scripts/snapshot-gallery.sh --device all --no-open && test -f previews/iphone/fr/board-julia-spiral-chromatic.png && test -f previews/mac/en/mac-mandelbrot.png && grep -q 'mac/en/mac-mandelbrot.png' previews/index.html && app-store-screenshots --captures previews/iphone --locale en-US,fr-FR --no-open && app-store-screenshots --config AppStore/screenshots-mac.json --locale en-US --no-open && app-store-screenshots --config AppStore/search-results.json --no-open
+python3 -m unittest discover -s scripts -p 'test_preview_gallery.py' && scripts/test_snapshot_gallery.sh && scripts/test_snapshot_mac.sh && scripts/snapshot-gallery.sh --only board-julia-spiral-chromatic --lang fr --no-open && scripts/snapshot-mac.sh && scripts/snapshot-gallery.sh --device all --no-open && test -f previews/iphone/fr/board-julia-spiral-chromatic.png && test -f previews/mac/en/mac-mandelbrot.png && grep -q 'mac/en/mac-mandelbrot.png' previews/index.html && app-store-screenshots --captures previews/iphone --locale en-US,fr-FR --no-open && app-store-screenshots --config AppStore/screenshots-mac.json --locale en-US --no-open && app-store-screenshots --config AppStore/search-results.json --no-open
 ```
 
 The French capture and the Mac windows are rendered first, so the full check of `--device all` is the last check and
@@ -349,8 +365,9 @@ appearance, which no test can judge. Nothing is uploaded.
   does not require a language to exist (a review run renders one device in one language).
 - The Mac windows and the artwork are not required (the Mac pass needs a Retina display and the Mac app closed); the
   ones present must be named by a store slide. The Mac windows are on the page.
-- An English gallery lists every scenario from its first import, partial or not; a language folder lists what was
-  rendered.
+- Each import records the scenario list it saw (`scenarios.json`), and the full check holds an English gallery to it.
+  A gallery migrated from the old layout has none and fails the full check until its device is rendered again: an
+  old manifest cannot prove it is complete.
 - A whole-device pass prints the partial line, as the skill names it ("that platform's partial check"); the device is
   on every partial line.
 - The gate line keeps its prefix `CHECK OK [en]: <n> cards`, `<n>` now the English cards of the three devices.
@@ -366,7 +383,8 @@ None.
 1. **The page script: folders, migration, one page, the full check** — `scripts/preview-gallery.py` and
    `scripts/test_preview_gallery.py` (Design § `preview-gallery.py`, items 1 to 6).
 2. **The run scripts: every pass names its device, `--device all`, the Mac on the page** —
-   `scripts/snapshot-gallery.sh`, `scripts/snapshot-mac.sh`, `scripts/test_snapshot_gallery.sh`.
+   `scripts/snapshot-gallery.sh`, `scripts/snapshot-mac.sh`, `scripts/test_snapshot_gallery.sh`,
+   `scripts/test_snapshot_mac.sh` (new).
 3. **Store screenshot paths, skills and docs** — `AppStore/search-results.json`, the `preview-gallery`,
    `app-store-screenshots`, `develop` (gates) and `testflight` skills, `AGENTS.md`, `docs/app-store-screenshots.md`;
    then the landing command.
