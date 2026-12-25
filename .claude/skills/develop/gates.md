@@ -200,8 +200,8 @@ rules name (digits, the minus sign, what must not mirror, the gallery's directio
   the change adds) and the warnings gate (both lock the same `<dd>`, so they run one after the other); no UI
   suites (xFractal has none, so no device to pick); the gallery when the look changes (below).
 - **Full run:** the test gate, the iOS run of the `xFractal-iOS` scheme (`xFractalGalleryTests` and
-  `xFractalLogicTests`) with `scripts/coverage.sh`, and the full `scripts/snapshot-gallery.sh`: `/testflight`
-  § Test gate only.
+  `xFractalLogicTests`) with `scripts/coverage.sh`, and the full `scripts/snapshot-gallery.sh --device all`:
+  `/testflight` § Test gate only.
 - **Running-app check:** `xFractalTests` and `scripts/snapshot-mac.sh` are hosted by the Mac app: the check
   is `pgrep -x xFractal`.
 - **Gallery:** `scripts/snapshot-gallery.sh` (the `/preview-gallery` skill), never in a step gate (a step only
@@ -212,11 +212,13 @@ rules name (digits, the minus sign, what must not mirror, the gallery's directio
   in `GalleryTests/GalleryFixtures.swift` and `GalleryScenarios.swift`. It leases its simulator from the
   pool and runs its builds under `buildlock` (its own DerivedData): never call `xcodebuild` or `simctl`
   around it. It keeps the Mac awake on its own (`caffeinate -dims -w $$`, bound to the script's process), so it
-  runs without a `caffeinate` prefix. The landing gate's run must end with `CHECK OK [en] (partial): <n> cards`
-  (`<n>` the scenarios named); a full run with `CHECK OK [en]: <n> cards`. Never add a `#Preview`.
+  runs without a `caffeinate` prefix. The landing gate's run must end with `CHECK OK [en] (partial): <n> cards on
+  <device>` (`<n>` the scenarios named); a run of one device with no `--only` ends with that device's pass, the same
+  line; the full gallery, `--device all`, ends with `CHECK OK [en]: <n> cards on iphone, ipad and duo`. Never add a
+  `#Preview`.
 - **Script tests:** a change under `scripts/` also runs
-  `python3 -m unittest discover -s scripts -p 'test_preview_gallery.py'` and
-  `scripts/test_snapshot_gallery.sh`; a change to `scripts/coverage.sh` also runs `scripts/test_coverage.sh`.
+  `python3 -m unittest discover -s scripts -p 'test_preview_gallery.py'`,
+  `scripts/test_snapshot_gallery.sh` and `scripts/test_snapshot_mac.sh`; a change to `scripts/coverage.sh` also runs `scripts/test_coverage.sh`.
 - **Frozen appcast:** `git diff --exit-code main -- docs/appcast.xml` must be clean.
 - **String Catalog:** `xFractal/Localizable.xcstrings` (one catalog for both apps); the `catalog-sync`
   commands are in `AGENTS.md` § Languages. The translations are French, German, Italian, Spanish, Brazilian

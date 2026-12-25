@@ -9,7 +9,7 @@ gallery to it, so a migrated or `--only`-built gallery cannot pass; the first-pa
 `snapshot-mac.sh` gets a stub test of its three changes). Revision 4 (after review round 3, codex, no blocker: a
 flat manifest moved by the migration drops the destination's `scenarios.json`). Three review rounds ran, the cap.
 Revision 1.
-Status: planned, not implemented. Scope: the six boxes of the issue. Scripts, their tests, one slides
+Status: implemented (pull request for issue 24). Scope: the six boxes of the issue. Scripts, their tests, one slides
 file, skills and docs; no app code, no Swift. The pull request says `Closes #24`.
 
 ## Problem

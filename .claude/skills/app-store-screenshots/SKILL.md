@@ -12,13 +12,13 @@ The screenshots are rendered, never hand-made: the app's preview gallery capture
 A public repo names the command, never where it comes from.
 
 The app: xFractal, App Store product `xFractal-iOS` (`--app xFractal-iOS`). The captures come from
-`scripts/snapshot-gallery.sh` (the `/preview-gallery` skill) and land in `previews/en/` (every language has its own folder; `app-store-screenshots` resolves `en-US` to the `en/` folder by itself, so `--captures previews` / `previews/ipad` / `previews/duo` stay as they are). The slides file covers the iPhone
+`scripts/snapshot-gallery.sh` (the `/preview-gallery` skill) and land in `previews/iphone/en/` (every device and language has its own folder; `app-store-screenshots` resolves `en-US` to the `en/` folder by itself, so the iPhone's slides are rendered with `--captures previews/iphone`, the iPad's and the Duo's with `--captures previews/ipad` / `previews/duo`; the Mac's slides and the header and search artwork, which name `mac/…` and `artwork/…`, keep the default `previews`; `AppStore/search-results.json` names its phone `iphone/board-julia-spiral-chromatic`). The slides file covers the iPhone
 6.9" set (`APP_IPHONE_67`, 1320 x 2868). Store languages, in order: en-US, fr-FR, de-DE, it, es-ES, es-MX, pt-BR, ja, tr, ar-SA, he (both Spanish pages use the `es`
 captures). What the captures cannot
 show: the app's own text is in the store language only when the slides' captures were rendered in it, else English;
 the captures are 2x (804 px wide). The localized captures, right before rendering the slides (the gallery itself stays
 English): `scripts/snapshot-gallery.sh --only "$(only AppStore/screenshots.json)" --lang fr,de,it,es,pt-BR,ja,tr,ar,he`
-(`previews/fr/`, …), the same with `--device ipad --only "$(only AppStore/screenshots-ipad.json)"` (`previews/ipad/fr/`, …), and `scripts/snapshot-mac.sh --lang
+(`previews/iphone/fr/`, …), the same with `--device ipad --only "$(only AppStore/screenshots-ipad.json)"` (`previews/ipad/fr/`, …), and `scripts/snapshot-mac.sh --lang
 fr,de,it,es,pt-BR,ja,tr,ar,he` (its four windows are the Mac slides: `previews/mac/fr/`, …). `only` builds each `--only` list from the slides
 files (§1).
 
@@ -50,7 +50,7 @@ Pre-render check: a missing localized capture falls back to English silently, so
 ```sh
 python3 -c "
 import json,os
-for f,c in [('AppStore/screenshots.json','previews'),('AppStore/screenshots-ipad.json','previews/ipad'),
+for f,c in [('AppStore/screenshots.json','previews/iphone'),('AppStore/screenshots-ipad.json','previews/ipad'),
               ('AppStore/screenshots-duo-inner.json','previews/duo'),('AppStore/screenshots-duo-outer.json','previews/duo'),
               ('AppStore/screenshots-mac.json','previews')]:
     for s in json.load(open(f))['slides']:
