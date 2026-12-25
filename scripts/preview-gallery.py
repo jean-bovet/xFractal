@@ -365,7 +365,7 @@ def build_page(base):
                     groups.setdefault(entry["group"], []).append(entry)
                 parts, links = [], []
                 for title, entries in groups.items():
-                    section_id = f"{device}-{lang}-{slugify(title)}"
+                    section_id = f"{device}-{lang}-group-{slugify(title)}"   # never equal to a figure's id
                     items = "".join(figure(device, lang, e) for e in entries)
                     parts.append(f'<section id="{section_id}"><h3>{html.escape(title)}</h3><div class="row">{items}</div></section>')
                     links.append(f'<a href="#{section_id}">{html.escape(title)}</a>')

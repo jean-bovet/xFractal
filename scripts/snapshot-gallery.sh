@@ -197,6 +197,8 @@ if [ "$DEVICE" = all ]; then
             return 0
         fi
         ALL_T0=$SECONDS
+        # A signal between starting a pass and recording its pid still reaches it (the job table knows it).
+        [ -n "$PASS_PID" ] || PASS_PID="$(jobs -p | tail -1)"
         [ -z "$PASS_PID" ] || kill -TERM "$PASS_PID" 2>/dev/null || true
         while [ -n "$PASS_PID" ] && kill -0 "$PASS_PID" 2>/dev/null; do wait "$PASS_PID" 2>/dev/null || true; done
         forget_holder

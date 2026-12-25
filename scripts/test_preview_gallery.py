@@ -1354,6 +1354,12 @@ class PageTests(GalleryTestCase):
         self.assertNotIn("/Users/", page)
         self.assertNotIn(str(self.root), page)
 
+    def test_a_group_named_like_a_scenario_keeps_ids_unique(self):
+        self.imported(manifest=[plain("Alpha", "Zeta screen", "zeta-screen")])
+        page = self.page.read_text(encoding="utf-8")
+        ids = re.findall(r'\bid="([^"]+)"', page)
+        self.assertEqual(len(ids), len(set(ids)), ids)
+
     def test_english_only_gallery_has_no_language_picker(self):
         self.imported()
         self.assertEqual(self.run_script("--page").returncode, 0)
