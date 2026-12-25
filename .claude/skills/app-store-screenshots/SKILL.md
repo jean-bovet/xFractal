@@ -64,7 +64,7 @@ for f,c in [('AppStore/screenshots.json','previews'),('AppStore/screenshots-ipad
 ## iPad and Mac
 
 - iPad: `scripts/snapshot-gallery.sh --device ipad` (captures into `previews/ipad/en/`), then
-  `app-store-screenshots --config AppStore/screenshots-ipad.json --captures previews/ipad` (2048 x 2732,
+  `app-store-screenshots --config AppStore/screenshots-ipad.json --captures previews/ipad` (2064 x 2752,
   `APP_IPAD_PRO_3GEN_129`: the iPhone's slides and headlines, `"device": "ipad"` frames).
 - Mac: `scripts/snapshot-mac.sh` (the real window, into `previews/mac/en/`), then
   `app-store-screenshots --config AppStore/screenshots-mac.json` (2880 x 1800, `APP_DESKTOP`: `"device": "window"`

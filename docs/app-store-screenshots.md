@@ -15,7 +15,7 @@ app-store-screenshots                # -> .build/app-store-screenshots/<locale>/
 - The captures are 2x (804 px wide). Each store language shows the app in its own language: `/app-store-screenshots`
   renders the slides' captures with `--only … --lang fr,de,it,es,pt-BR,ja,tr,ar,he` (the Mac: `scripts/snapshot-mac.sh --lang fr,de,it,es,pt-BR,ja,tr,ar,he`)
   right before the slides; the gallery itself stays English.
-- iPad: `app-store-screenshots --config AppStore/screenshots-ipad.json --captures previews/ipad` (2048 x 2732,
+- iPad: `app-store-screenshots --config AppStore/screenshots-ipad.json --captures previews/ipad` (2064 x 2752,
   `APP_IPAD_PRO_3GEN_129`, the same slides and headlines in iPad frames). Mac: `--config AppStore/screenshots-mac.json`
   (2880 x 1800, `APP_DESKTOP`: the real window under a centred one-line headline; the hero says "scroll", not "pinch").
 - iPhone Duo: `--config AppStore/screenshots-duo-outer.json` and `AppStore/screenshots-duo-inner.json` with `--captures previews/duo`,
