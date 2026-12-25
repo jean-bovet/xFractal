@@ -1348,7 +1348,7 @@ class PageTests(GalleryTestCase):
         self.assertTrue((self.out / "ipad" / "fr" / "zeta-screen.png").is_file())
         self.assertIn('href="mac/en/mac-hero.png"', page)
         self.assertIn('<select id="lang-picker"><option value="en">English</option><option value="fr">French</option>', page)
-        self.assertIn("Not rendered in French", page.split('<section id="duo"')[1].split("</section>")[0] + page.split('<section id="duo"')[1])
+        self.assertIn("Not rendered in French", page.split('<section id="duo"')[1].split('<section id="mac"')[0])
         ids = re.findall(r'\bid="([^"]+)"', page)
         self.assertEqual(len(ids), len(set(ids)), "section and figure ids are unique")
         self.assertNotIn("/Users/", page)
@@ -1400,6 +1400,15 @@ class FullCheckTests(GalleryTestCase):
         self.assertIn("CHECK OK [en]: 9 cards on iphone, ipad and duo, light and dark complete and correctly rendered", done.stdout)
         self.assertNotIn("(partial)", done.stdout)
         self.assertNotIn("also checked", done.stdout)
+
+    def test_an_empty_english_gallery_fails(self):
+        for device in ("iphone", "ipad", "duo"):
+            self.imported("--platform", device, manifest=[], name=f"empty-{device}")
+        out = self.failed()
+        for device in ("iphone", "ipad", "duo"):
+            self.assertIn(f"{device}/en: no card (an empty gallery is a missing one", out)
+        # The partial check of a run keeps judging only what it rendered.
+        self.assertEqual(self.run_script("--check", "--platform", "ipad").returncode, 0)
 
     def test_a_missing_device_fails(self):
         self.imported("--platform", "iphone", name="a")

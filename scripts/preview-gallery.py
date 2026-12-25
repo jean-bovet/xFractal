@@ -895,6 +895,8 @@ def full_check(base, measure, check_render_scale, problems):
         skipped += [f"{folder}/{e['slug']} skipped: {e['skipped']}" for e in skips]
         if lang == "en":
             english_cards += len(manifest)
+            if not manifest:
+                problems.append(f"{folder}: no card (an empty gallery is a missing one: scripts/snapshot-gallery.sh --device {device})")
             if device in scenarios:
                 have = {e["slug"] for e in manifest}
                 problems += [f"{folder}: not rendered: {slug}" for slug in scenarios[device] if slug not in have]

@@ -140,7 +140,7 @@ PY
             badcheck) mkdir -p "$TEST_RUNNER_XFRACTAL_SNAPSHOT_DIR"
                       echo '[{"name":"A","group":"G","slug":"a","size":{"w":4,"h":4},"points":[4,4],"scale":2,"kinds":[]}]' > "$TEST_RUNNER_XFRACTAL_SNAPSHOT_DIR/manifest.json" ;;
             nomatch) mkdir -p "$TEST_RUNNER_XFRACTAL_SNAPSHOT_DIR"; echo '[]' > "$TEST_RUNNER_XFRACTAL_SNAPSHOT_DIR/manifest.json" ;;
-            # A full run renders no card (an empty manifest); an --only run one card per term of its pattern (slug = the
+            # A full run renders one card ("screen"); an --only run one card per term of its pattern (slug = the
             # term; "artwork" names no scenario), 4 x 4 pt at 2x, light and dark, so its partial check has cards to judge.
             *) mkdir -p "$TEST_RUNNER_XFRACTAL_SNAPSHOT_DIR"
                python3 - "$TEST_RUNNER_XFRACTAL_SNAPSHOT_DIR" "${TEST_RUNNER_XFRACTAL_SNAPSHOT_ONLY:-}" <<'PY'
@@ -153,7 +153,9 @@ def png(a, b):
     return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 8, 8, 8, 2, 0, 0, 0))
             + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
 manifest = []
-for term in [t.strip().lower() for t in only.split(",") if t.strip() and t.strip().lower() != "artwork"]:
+terms = [t.strip().lower() for t in only.split(",") if t.strip() and t.strip().lower() != "artwork"]
+if not only.strip(): terms = ["screen"]   # a full run renders one card (an empty gallery fails the full check)
+for term in terms:
     manifest.append({"name": term, "group": "G", "slug": term, "size": {"w": 4, "h": 4}, "points": [4, 4], "scale": 2, "kinds": []})
     open(f"{out}/{term}.png", "wb").write(png((250, 250, 250), (200, 200, 200)))
     open(f"{out}/{term}.dark.png", "wb").write(png((10, 10, 10), (50, 50, 50)))
@@ -1183,6 +1185,7 @@ pool_all_holder_line() {   # the lock file names the run that holds the lock, th
     gallery --device all --no-open; local status=$?
     expect pool_all_holder_line "exits zero" [ "$status" = 0 ]
     expect pool_all_holder_line "seen during the passes" [ -s "$T/lock.lines" ]
+    expect pool_all_holder_line "a line was there at every xcodebuild call of the three passes (a build and a test each)" bash -c '[ "$(wc -l < "$0" | tr -d " ")" -ge 6 ]' "$T/lock.lines"
     expect pool_all_holder_line "one line, the same in all three passes" bash -c '[ "$(sort -u "$0" | wc -l | tr -d " ")" = 1 ]' "$T/lock.lines"
     expect pool_all_holder_line "it names the run" grep -Eq "^pid [0-9]+ · $TREE · since " "$T/lock.lines"
     expect pool_all_holder_line "emptied at the end" lock_file_empty

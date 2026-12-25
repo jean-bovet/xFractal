@@ -292,7 +292,7 @@ One entry in the scenario list, and nothing in the app:
    (no `data/`, no `other/`: a stray image is reported where it lies). A full import clears its own folder's images,
    manifest and calibration and keeps `coverage.json`, writes `scenarios.json` (the slugs of the run's own manifest,
    which lists every scenario whatever `--only` rendered) and rebuilds the top page. The full check (`--check` alone, no
-   `--lang`) judges every folder in one run: English on the three devices (each complete against its `scenarios.json`,
+   `--lang`) judges every folder in one run: English on the three devices (each with at least one card, an empty gallery being a missing one, and complete against its `scenarios.json`,
    the three naming the same scenarios), every other language folder against its own manifest, and every PNG under
    `previews/`: one outside a gallery is `stray image (no gallery)`; one in `mac/<lang>/` or `artwork/` must be named by a
    store slide (`capture` and `backgroundImage` in `AppStore/*.json`). A tree of the older layout (`previews/<lang>/`
