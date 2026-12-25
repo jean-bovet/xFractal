@@ -185,10 +185,12 @@ skipped) and the logic bundle (`xFractalLogicTests`, 79 tests, the `Tests/` fold
 `scripts/coverage.sh` exits 0 with its three group lines. Then the full gallery:
 
 ```bash
-scripts/snapshot-gallery.sh --no-open > <scratch>/gallery.log 2>&1; echo "exit $?"
+scripts/snapshot-gallery.sh --device all --no-open > <scratch>/gallery.log 2>&1; echo "exit $?"
 ```
 
-It must end with `CHECK OK`; the gallery page is not shown unless Jean asks. xFractal has no UI test suites.
+It renders the iPhone, the iPad and the Duo one after the other (about three times as long as one device; the Duo
+needs the pool's iOS 27.1 simulator) and must end with `CHECK OK [en]:` (the full check: every device, every language
+folder, no stray image); the gallery page is not shown unless Jean asks. xFractal has no UI test suites.
 
 This is the only full run: `/develop` lands each plan on only the tests the change needs (plus the gallery
 shown to Jean when the look changes), so this is the first run of everything since the last build. On a red

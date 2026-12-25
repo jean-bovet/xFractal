@@ -1,6 +1,7 @@
 #!/bin/bash
 # Renders the Mac app's window for the Mac App Store screenshots (Tests/MacWindowSnapshotTests: the real ContentView in
-# a window never on screen, drawn at 2x) and copies the PNGs into previews/mac/<lang>/ (gitignored).
+# a window never on screen, drawn at 2x) and copies the PNGs into previews/mac/<lang>/ (gitignored; PREVIEW_GALLERY_OUT replaces
+# previews/), then rebuilds the one page, previews/index.html, so the Mac shows on it.
 #
 #   scripts/snapshot-mac.sh [--lang en,fr,de,it,es,pt-BR,ja,tr,ar,he]
 #
@@ -38,21 +39,26 @@ cd "$ROOT"
 CONTAINER="$HOME/Library/Containers/ch.arizonasoftware.xfractal"
 LOCK=(); command -v buildlock > /dev/null && LOCK=(buildlock --folder "$CONTAINER" --no-slot -- buildlock --folder "$DD" --)
 for lang in "${LANGS[@]}"; do
-    OUT="$ROOT/previews/mac/$lang"
+    OUT="${PREVIEW_GALLERY_OUT:-$ROOT/previews}/mac/$lang"
     case "$lang" in en) region=US ;; ja) region=JP ;; he) region=IL ;; ar) region=SA ;; *-*) region="${lang#*-}" ;; *) region="$(echo "$lang" | tr a-z A-Z)" ;; esac
     # TEST_RUNNER_<name> in xcodebuild's environment reaches the test process as <name>.
-    TEST_RUNNER_XFRACTAL_MAC_SNAPSHOT=1 "${LOCK[@]}" xcodebuild test -project xFractal.xcodeproj -scheme xFractal-MAS \
+    TEST_RUNNER_XFRACTAL_MAC_SNAPSHOT=1 ${LOCK[@]+"${LOCK[@]}"} xcodebuild test -project xFractal.xcodeproj -scheme xFractal-MAS \
         -configuration Debug -destination 'platform=macOS' -derivedDataPath "$DD" \
         -only-testing:xFractalTests/MacWindowSnapshotTests -parallel-testing-enabled NO \
         -testLanguage "$lang" -testRegion "$region" > "$LOG" 2>&1 \
         || { grep -E "^mac-gallery: |error: |failed" "$LOG" | sed 's/^/  /' || true; echo "Mac snapshot test failed [$lang]" >&2; exit 1; }
 
     grep -E "^mac-gallery: " "$LOG" | sed "s/^/[$lang] /" || true
-    mkdir -p "$OUT"
     NAMES="$(awk '$1 == "mac-gallery-png" { print $2 }' "$LOG" | sort -u)"
     [ -n "$NAMES" ] || { echo "the test printed no PNG [$lang]" >&2; exit 1; }
+    # This language's folder holds this run's windows only: a renamed window leaves no stray image behind.
+    mkdir -p "$OUT"
+    rm -f "$OUT"/*.png
     for name in $NAMES; do
         awk -v n="$name" '$1 == "mac-gallery-png" && $2 == n { printf "%s", $3 }' "$LOG" | base64 -D > "$OUT/$name.png"
     done
     echo "[$lang] wrote $(echo "$NAMES" | wc -l | tr -d ' ') window(s) into $OUT"
 done
+
+# The Mac windows are on the one page.
+python3 scripts/preview-gallery.py --page

@@ -2,37 +2,54 @@
 r"""Build and check the xFractal preview gallery (planning/gallery-scenarios-plan.md).
 
 The snapshot test (GalleryTests/SnapshotGalleryTests) writes `<slug>.png`, `<slug>.dark.png` and `manifest.json` into a
-directory; this script imports them into previews/<lang>/ (gitignored) and builds previews/<lang>/index.html: one card per scenario
-with light and dark side by side, sections and cards in the manifest's order.
+directory; this script imports them into previews/<device>/<lang>/ (gitignored) and builds the one page,
+previews/index.html: every device and every language, one card per scenario with light and dark side by side, sections
+and cards in the manifest's order.
 
-    scripts/preview-gallery.py --import DIR [--partial] [--lang en]   # replace the language's gallery (--partial: only DIR's files)
-    scripts/preview-gallery.py --check [--lang en] [--measure]        # every scenario complete and correctly rendered
+    scripts/preview-gallery.py --import DIR [--partial] [--platform P] [--lang en]   # replace that gallery (--partial: only DIR's files)
+    scripts/preview-gallery.py --check                                # the full check: every device, language and image under previews/
+    scripts/preview-gallery.py --check --platform P [--lang en] [--measure]   # one device's pass (the partial check)
     scripts/preview-gallery.py --check --only PATTERN [--platform P] [--lang en]   # the partial check of one --only run
+    scripts/preview-gallery.py --page                                 # migrate an old layout and rebuild the page
     scripts/preview-gallery.py --coverage-views                       # views no scenario names (informational)
-    scripts/preview-gallery.py --coverage XCRESULT [--lang en]        # app line coverage of a test run onto the page
+    scripts/preview-gallery.py --coverage XCRESULT                    # app line coverage of a test run onto the page
+
+The tree (the shared layout of the preview-gallery skill, per-platform variant):
+
+    previews/index.html                the only page
+    previews/<iphone|ipad|duo>/<lang>/ <slug>.png, <slug>.dark.png, manifest.json, scenarios.json, calibration.json
+                                       (and coverage.json in iphone/en/)
+    previews/mac/<lang>/<window>.png   the Mac windows (snapshot-mac.sh)
+    previews/artwork/<name>.png        the store artwork
+
+PREVIEW_GALLERY_OUT replaces previews/ (the contract tests, a worktree's proof run); --platform names the device, never
+the path. An older tree (previews/<lang>/ for the iPhone, a page in every folder, a manifest at the top) is migrated by
+the first command that runs, one file at a time, so an interrupted migration is finished by the next command; a PNG at
+the top is never deleted, the full check reports it.
 
 --coverage reads the xFractal.app target of a result bundle (`xcrun xccov view --report --json`) into
-previews/<lang>/coverage.json (paths relative to the repo, least covered file first) and rebuilds the page with an
+previews/iphone/en/coverage.json (paths relative to the repo, least covered file first) and rebuilds the page with an
 "App coverage" section. Produce a bundle with the test gate of AGENTS.md plus `-enableCodeCoverage YES
 -resultBundlePath .build/app-coverage.xcresult`; snapshot-gallery.sh collects no coverage. A bundle without that target
-exits 2 and writes nothing. An import keeps coverage.json.
-
-Every language, English included, lives in its own folder: previews/en/, previews/fr/, ... Nothing sits at the root of
-previews/ (previews/artwork/ holds the store artwork). An import replaces its own folder and never touches another.
-PREVIEW_GALLERY_OUT replaces previews/ (the contract tests).
+exits 2 and writes nothing; so does --platform other than iphone or --lang other than en. An import keeps coverage.json.
+An import replaces its own folder and never touches another. Every import, full or partial, writes `scenarios.json` beside
+the manifest: the slugs of the run's own manifest, which lists every scenario whatever --only rendered.
 An import ends with `imported <n> image(s) into <dir>/`; a partial one adds `: <r> card(s) rendered, <k> kept from earlier
-imports` (the cards this run rendered, and the others that still have an image). --check ends with `CHECK OK [en]: <n>
-cards, ...` (every card of the page, the skipped ones counted in the parenthesis), then one line per skipped card,
-`<slug> skipped: <why>`.
+imports` (the cards this run rendered, and the others that still have an image).
 --check --only PATTERN is the partial check of one --only run: only the scenarios PATTERN names (comma-separated
 substrings of names or slugs, matched as the snapshot test filters them: names case-blind) are judged, by every rule
 below, so it passes in a fresh worktree with no earlier gallery; images of other scenarios are not looked at, and a
-PATTERN that names no scenario fails. It ends with `CHECK OK [en] (partial): <n> cards, ...`. --platform iphone|ipad|duo
-names the device's gallery (previews/<lang>/, previews/ipad/<lang>/, previews/duo/<lang>/; iphone by default) for every
-command; a PREVIEW_GALLERY_OUT that already ends in the device's folder is used as it is.
-An English import also deletes the old layout's *.png, index.html and manifest.json at the root of previews/ (one-time cleanup).
+PATTERN that names no scenario fails. It ends with `CHECK OK [en] (partial): <n> cards on <device>, ...`; --check
+--platform P alone is that device's pass, the same line with every card. The full check (--check with no --platform and
+no --only; --lang is refused there, exit 2) judges in one run: English on iphone, ipad and duo (each with a manifest and
+complete against its scenarios.json, the three naming the same scenarios), every other language folder that has a
+manifest against its own manifest, and every PNG under previews/ (one outside a gallery is `stray image (no gallery)`; a
+PNG in mac/<lang>/ or artwork/ must be one the store slides in AppStore/*.json name, PREVIEW_GALLERY_SLIDES replaces that
+folder). It ends with `CHECK OK [en]: <n> cards on iphone, ipad and duo, ...` (the English cards of the three devices),
+`also checked: <folders>`, then one line per skipped card, `<device>/<lang>/<slug> skipped: <why>`. A gallery migrated from
+the old layout has no scenarios.json and fails the full check until its device is rendered again.
 
---check rebuilds the page first, then fails on: a scenario missing either image, a stray PNG no scenario expects, a
+Every check rebuilds the page first, then fails on: a scenario missing either image, a stray PNG no scenario expects, a
 duplicate slug, a dark image byte-identical to its light one, an image that cannot be decoded, a blank render (every
 pixel one colour), an entry (skipped ones too) without `points` and `scale` or whose `points` differ from its `size`,
 an image not at the render scale of its entry (`points` times `scale`, written by the harness), an invalid or unmeasured region, the region rules (the fractal drawn, the sheet's background lit, the peek
@@ -119,15 +136,66 @@ def expected_pixels(entry):
     return round(points[0] * scale), round(points[1] * scale)
 
 
-PLATFORMS = ("iphone", "ipad", "duo")   # the iPhone's gallery is previews/<lang>/, a device's previews/<device>/<lang>/
-PLATFORM = "iphone"   # set by main() from --platform
+PLATFORMS = ("iphone", "ipad", "duo")   # a device's gallery is previews/<device>/<lang>/
+DEVICE_TITLES = {"iphone": "iPhone", "ipad": "iPad", "duo": "iPhone Duo", "mac": "Mac"}
+# The ten languages of the app, English first (the same list as snapshot-gallery.sh's --lang).
+LANGUAGES = ("en", "fr", "de", "it", "es", "pt-BR", "ja", "tr", "ar", "he")
+LANGUAGE_NAMES = {"en": "English", "fr": "French", "de": "German", "it": "Italian", "es": "Spanish", "pt-BR": "Brazilian Portuguese",
+                  "ja": "Japanese", "tr": "Turkish", "ar": "Arabic", "he": "Hebrew"}
+# The store slides (`capture` and `backgroundImage` values) PREVIEW_GALLERY_SLIDES (a folder) replaces.
+SLIDES_DIR = ROOT / "AppStore"
 
 
-def output_dir(lang):
-    base = Path(os.environ.get("PREVIEW_GALLERY_OUT") or ROOT / "previews")
-    if PLATFORM != "iphone" and base.name != PLATFORM:
-        base = base / PLATFORM
-    return base / lang
+def base_dir():
+    """The top of the gallery: PREVIEW_GALLERY_OUT or previews/."""
+    return Path(os.environ.get("PREVIEW_GALLERY_OUT") or ROOT / "previews")
+
+
+def gallery_dir(platform, lang):
+    return base_dir() / platform / lang
+
+
+def language_order(lang):
+    return (0, 0, lang) if lang == "en" else (1, LANGUAGES.index(lang), lang) if lang in LANGUAGES else (2, 0, lang)
+
+
+def migrate(base):
+    """Moves an older tree into the layout: the iPhone's previews/<lang>/ goes to previews/iphone/<lang>/, every page below
+    the top is deleted, and the manifest at the top (the pre-language layout) goes. A PNG at the top is never touched: the
+    full check reports it. Each action is one file and safe to repeat, so an interrupted migration is finished by the next
+    command. Prints one line when it did something."""
+    if not base.is_dir():
+        return
+    moved = removed = 0
+    for lang in LANGUAGES:
+        flat = base / lang
+        if not flat.is_dir():
+            continue
+        dest = base / "iphone" / lang
+        for file in sorted(flat.iterdir()):
+            if not file.is_file() or not (file.suffix == ".png" or file.name in ("manifest.json", "coverage.json", "calibration.json")):
+                continue
+            dest.mkdir(parents=True, exist_ok=True)
+            if file.name == "manifest.json":
+                # The list recorded for the manifest this one replaces says nothing of an old script's: the gallery fails
+                # the full check until it is rendered again.
+                (dest / "scenarios.json").unlink(missing_ok=True)
+            os.replace(file, dest / file.name)
+            moved += 1
+        if (flat / "index.html").is_file():
+            (flat / "index.html").unlink()
+            removed += 1
+        try:
+            flat.rmdir()
+        except OSError:
+            pass
+    for page in [*base.glob("*/*/index.html"), base / "manifest.json"]:
+        if page.parent.parent.name in PLATFORMS or page == base / "manifest.json":
+            if page.is_file():
+                page.unlink()
+                removed += 1
+    if moved or removed:
+        print(f"migrated the flat gallery: {moved} file(s) moved, {removed} old page(s) removed")
 
 
 def only_terms(pattern):
@@ -165,19 +233,18 @@ def strip_metadata(data):
     return b"".join(out)
 
 
-def do_import(source, partial, lang):
-    out = output_dir(lang)
+def do_import(source, partial, platform, lang):
+    base = base_dir()
+    migrate(base)
+    out = gallery_dir(platform, lang)
     source_manifest = source / "manifest.json"
     if not source_manifest.exists():
         sys.exit(f"{source} has no manifest.json: the snapshot test did not finish")
     pngs = sorted(source.glob("*.png"))
     out.mkdir(parents=True, exist_ok=True)
-    if lang == "en":
-        # One-time cleanup of the old layout, which kept English at the root: a bare root capture would win over en/.
-        for stale in [*out.parent.glob("*.png"), out.parent / "index.html", out.parent / "manifest.json"]:
-            if stale.is_file():
-                stale.unlink()
     manifest = json.loads(source_manifest.read_text(encoding="utf-8"))
+    # The run's own manifest lists every scenario, whatever --only rendered: the list the full check holds English to.
+    scenario_slugs = [e["slug"] for e in manifest]
     rendered = {p.name[:-len(".dark.png")] if p.name.endswith(".dark.png") else p.name[:-len(".png")] for p in pngs}
     if partial and not (out / "manifest.json").exists():
         # A first partial run in this folder (the App Store captures in another language): the gallery holds only
@@ -203,8 +270,8 @@ def do_import(source, partial, lang):
         merged += [e for e in manifest if e["slug"] not in known and (lang == "en" or e["slug"] in rendered)]
         manifest = merged
     elif not partial:
-        # This language's folder only: previews/fr/ survives an English import.
-        for stale in [*out.glob("*.png"), out / "manifest.json", out / "index.html", out / "calibration.json"]:
+        # This folder only: previews/iphone/fr/ survives an English import.
+        for stale in [*out.glob("*.png"), out / "manifest.json", out / "scenarios.json", out / "calibration.json"]:
             if stale.is_file():
                 stale.unlink()
     for png in pngs:
@@ -216,7 +283,8 @@ def do_import(source, partial, lang):
                 if stale.is_file():
                     stale.unlink()
     (out / "manifest.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
-    build_page(manifest, out, lang)
+    (out / "scenarios.json").write_text(json.dumps(scenario_slugs, indent=2), encoding="utf-8")
+    build_page(base)
     counts = ""
     if partial:
         # A partial import says what it brought and what it left: the cards of this run, and those of earlier imports
@@ -227,39 +295,98 @@ def do_import(source, partial, lang):
     print(f"imported {len(pngs)} image(s) into {out}/{counts}")
 
 
-def build_page(manifest, out, lang):
-    groups = {}
-    for entry in manifest:
-        groups.setdefault(entry["group"], []).append(entry)
+def device_galleries(base):
+    """{(device, lang): manifest} of every <device>/<lang>/ folder that has a manifest, and {lang: [PNG names]} of mac/<lang>/."""
+    galleries, mac = {}, {}
+    for device in PLATFORMS:
+        folder = base / device
+        for sub in sorted(folder.iterdir()) if folder.is_dir() else []:
+            if (sub / "manifest.json").is_file():
+                galleries[(device, sub.name)] = json.loads((sub / "manifest.json").read_text(encoding="utf-8"))
+    folder = base / "mac"
+    for sub in sorted(folder.iterdir()) if folder.is_dir() else []:
+        names = sorted(p.name for p in sub.glob("*.png")) if sub.is_dir() else []
+        if names:
+            mac[sub.name] = names
+    return galleries, mac
 
-    def slot(dest, label, tag):
-        if (out / dest).exists():
-            return f'<a href="{html.escape(dest)}"><img src="{html.escape(dest)}" alt="{html.escape(label)} · {tag}" loading="lazy"></a>'
+
+def build_page(base):
+    """The one page, base/index.html, from what is on disk: every device's gallery in every language, the Mac windows."""
+    base.mkdir(parents=True, exist_ok=True)
+    galleries, mac = device_galleries(base)
+    languages = sorted({lang for _, lang in galleries} | set(mac), key=language_order)
+    default_lang = languages[0] if languages else "en"
+
+    def slot(folder, dest, label, tag):
+        link = f"{folder}/{dest}"
+        if (base / folder / dest).exists():
+            return f'<a href="{html.escape(link)}"><img src="{html.escape(link)}" alt="{html.escape(label)} · {tag}" loading="lazy"></a>'
         return '<div class="missing">missing</div>'
 
-    def figure(entry):
+    def figure(device, lang, entry):
         label, slug = entry["name"], entry["slug"]
+        folder = f"{device}/{lang}"
         size = entry.get("size")
         wide = isinstance(size, dict) and size.get("w", 0) > size.get("h", 1) * 0.6
         if entry.get("skipped"):
             pair = f'<div class="skipped">not rendered on this pass<small>{html.escape(str(entry["skipped"]))}</small></div>'
         else:
-            pair = (f'<div class="shot shot-light">{slot(slug + ".png", label, "Light")}<span class="tag">Light</span></div>'
-                    f'<div class="shot shot-dark">{slot(slug + ".dark.png", label, "Dark")}<span class="tag">Dark</span></div>')
+            pair = (f'<div class="shot shot-light">{slot(folder, slug + ".png", label, "Light")}<span class="tag">Light</span></div>'
+                    f'<div class="shot shot-dark">{slot(folder, slug + ".dark.png", label, "Dark")}<span class="tag">Dark</span></div>')
         return (
-            f'<figure id="{html.escape(slug)}"{" class=wide" if wide else ""}><figcaption>{html.escape(label)}</figcaption><div class="pair">'
+            f'<figure id="{device}-{lang}-{html.escape(slug)}"{" class=wide" if wide else ""}><figcaption>{html.escape(label)}</figcaption><div class="pair">'
             f'{pair}</div></figure>'
         )
 
-    sections, links = [], []
-    for title, entries in groups.items():
-        section_id = slugify(title)
-        items = "".join(figure(e) for e in entries)
-        sections.append(f'<section id="{section_id}"><h2>{html.escape(title)}</h2><div class="row">{items}</div></section>')
-        links.append(f'<a href="#{section_id}">{html.escape(title)}</a>')
+    def window(lang, name):
+        title = name[:-len(".png")]
+        dest = f"mac/{lang}/{name}"
+        return (f'<figure id="mac-{lang}-{html.escape(slugify(title))}" class="window"><figcaption>{html.escape(title)}</figcaption>'
+                f'<div class="pair"><div class="shot"><a href="{html.escape(dest)}"><img src="{html.escape(dest)}" alt="{html.escape(title)}" '
+                f'loading="lazy"></a></div></div></figure>')
+
+    def not_rendered(lang):
+        return f'<p class="meta empty">Not rendered in {html.escape(LANGUAGE_NAMES.get(lang, lang))}</p>'
+
+    sections, device_links = [], []
+    for device in (*PLATFORMS, "mac"):
+        blocks, found = [], False
+        for lang in languages:
+            if device == "mac":
+                names = mac.get(lang)
+                body = f'<div class="row">{"".join(window(lang, n) for n in names)}</div>' if names else not_rendered(lang)
+                found = found or bool(names)
+                links = ""
+            elif (device, lang) in galleries:
+                found = True
+                groups = {}
+                for entry in galleries[(device, lang)]:
+                    groups.setdefault(entry["group"], []).append(entry)
+                parts, links = [], []
+                for title, entries in groups.items():
+                    section_id = f"{device}-{lang}-group-{slugify(title)}"   # never equal to a figure's id
+                    items = "".join(figure(device, lang, e) for e in entries)
+                    parts.append(f'<section id="{section_id}"><h3>{html.escape(title)}</h3><div class="row">{items}</div></section>')
+                    links.append(f'<a href="#{section_id}">{html.escape(title)}</a>')
+                body = "".join(parts)
+                links = f'<nav aria-label="{html.escape(DEVICE_TITLES[device])} groups">{"".join(links)}</nav>'
+            else:
+                body, links = not_rendered(lang), ""
+            blocks.append(f'<div class="lang" data-lang="{html.escape(lang)}" lang="{html.escape(lang)}">{links}{body}</div>')
+        if found:
+            sections.append(f'<section id="{device}" class="device"><h2>{DEVICE_TITLES[device]}</h2>{"".join(blocks)}</section>')
+            device_links.append(f'<a href="#{device}">{DEVICE_TITLES[device]}</a>')
+    cards = sum(len(m) for (_, lang), m in galleries.items() if lang == "en")
+    hide_rules = "\n".join(f'html[data-lang="{html.escape(lang)}"] .lang:not([data-lang="{html.escape(lang)}"]) {{ display:none; }}'
+                           for lang in languages)
+    picker = ""
+    if len(languages) > 1:
+        options = "".join(f'<option value="{html.escape(lang)}">{html.escape(LANGUAGE_NAMES.get(lang, lang))}</option>' for lang in languages)
+        picker = f'<label class="picker">Language <select id="lang-picker">{options}</select></label>'
 
     page = f'''<!doctype html>
-<html lang="{html.escape(lang)}"><head>
+<html lang="en" data-lang="{html.escape(default_lang)}"><head>
 <script>
 (function(){{
   var m;
@@ -308,20 +435,42 @@ html[data-mode="light"] figure, html[data-mode="dark"] figure {{ width:256px; }}
 html[data-mode="light"] figure.wide, html[data-mode="dark"] figure.wide {{ width:480px; }}
 html[data-mode="light"] .shot, html[data-mode="dark"] .shot {{ width:240px; }}
 html[data-mode="light"] .wide .shot, html[data-mode="dark"] .wide .shot {{ width:480px; }}
+h3 {{ font-size:17px; font-weight:650; margin:28px 0 14px; }}
+.toolbar {{ display:flex; flex-wrap:wrap; align-items:center; gap:16px; margin-bottom:20px; }}
+.toolbar .switch {{ margin-bottom:0; }}
+.picker {{ color:var(--muted); font-size:13px; font-weight:600; }}
+.picker select {{ margin-left:8px; font:inherit; font-size:13px; color:var(--ink); background:var(--card); border:1px solid var(--line); border-radius:12px; padding:6px 10px; }}
+.empty {{ margin:12px 0 0; }}
+.lang nav {{ margin-bottom:8px; }}
+figure.window {{ width:auto; }} .window .shot {{ width:420px; }}
+{hide_rules}
 </style></head><body>
+<h1>xFractal — screen gallery</h1>
+<p class="meta">{cards} English screens · light and dark side by side · sections and cards in the order of the scenario list.</p>
+<div class="toolbar">
 <div class="switch" role="group" aria-label="Appearance">
 <button type="button" data-mode-btn="light" aria-pressed="false">Light</button>
 <button type="button" data-mode-btn="dark" aria-pressed="false">Dark</button>
 <button type="button" data-mode-btn="both" aria-pressed="false">Both</button>
 </div>
-<h1>xFractal — screen gallery{(' · ' + html.escape(lang)) if lang != 'en' else ''}</h1>
-<p class="meta">{len(manifest)} screens · light and dark side by side · sections and cards in the order of the scenario list.</p>
-<nav aria-label="Gallery themes">{''.join(links)}</nav>
+{picker}
+</div>
+<nav aria-label="Devices">{''.join(device_links)}</nav>
 {''.join(sections)}
-{coverage_section(out)}
+{coverage_section(base / "iphone" / "en")}
 <script>
 (function(){{
   var root = document.documentElement;
+  var picker = document.getElementById('lang-picker');
+  if (picker) {{
+    try {{ var saved = localStorage.getItem('xfractal-gallery-lang'); if (saved) {{ root.setAttribute('data-lang', saved); }} }} catch(err) {{}}
+    picker.value = root.getAttribute('data-lang');
+    if (picker.value !== root.getAttribute('data-lang')) {{ picker.selectedIndex = 0; root.setAttribute('data-lang', picker.value); }}
+    picker.addEventListener('change', function(){{
+      root.setAttribute('data-lang', picker.value);
+      try {{ localStorage.setItem('xfractal-gallery-lang', picker.value); }} catch(err) {{}}
+    }});
+  }}
   var btns = document.querySelectorAll('[data-mode-btn]');
   function sync(){{
     var m = root.getAttribute('data-mode');
@@ -341,7 +490,7 @@ html[data-mode="light"] .wide .shot, html[data-mode="dark"] .wide .shot {{ width
 }})();
 </script>
 </body></html>'''
-    (out / "index.html").write_text(page, encoding="utf-8")
+    (base / "index.html").write_text(page, encoding="utf-8")
 
 
 def png_intact(path):
@@ -436,11 +585,11 @@ def scenario_file_problems():
     return problems
 
 
-def do_check(lang, measure=False, check_render_scale=True, only=None):
-    out = output_dir(lang)
+def check_gallery(out, lang, only=None, measure=False, check_render_scale=True):
+    """Judges one gallery folder by every rule. Returns (problems, manifest judged, skipped entries); prints only the
+    calibration lines of --measure."""
     manifest = load_manifest(out)
-    build_page(manifest, out, lang)
-    problems = scenario_file_problems()
+    problems = []
     if only is not None:
         # The partial check: the page keeps every card, the rules below judge only the scenarios the pattern names.
         terms = only_terms(only)
@@ -668,19 +817,122 @@ def do_check(lang, measure=False, check_render_scale=True, only=None):
         (out / "calibration.json").write_text(json.dumps(calibration, indent=2, sort_keys=True), encoding="utf-8")
         for slug, record in sorted(calibration.items()):
             print(f"calibration {slug}: " + json.dumps(record, sort_keys=True))
-    mark = " (partial)" if only is not None else ""
+    return problems, manifest, [e for e in manifest if e.get("skipped")]
+
+
+def slide_names():
+    """The `capture` and `backgroundImage` values of the store slides that name a Mac window or an artwork image
+    (`mac/<name>`, `artwork/<name>`), without a language folder."""
+    folder = Path(os.environ["PREVIEW_GALLERY_SLIDES"]) if "PREVIEW_GALLERY_SLIDES" in os.environ else SLIDES_DIR
+    names = set()
+
+    def walk(node):
+        if isinstance(node, dict):
+            for key, value in node.items():
+                if key in ("capture", "backgroundImage") and isinstance(value, str) and value.startswith(("mac/", "artwork/")):
+                    names.add(value)
+                walk(value)
+        elif isinstance(node, list):
+            for value in node:
+                walk(value)
+
+    for file in sorted(folder.glob("*.json")):
+        try:
+            walk(json.loads(file.read_text(encoding="utf-8")))
+        except ValueError:
+            continue
+    return names
+
+
+def do_check(platform=None, lang=None, measure=False, check_render_scale=True, only=None):
+    """With a platform (or --only, which implies one): the partial check of one folder. With neither: the full check."""
+    base = base_dir()
+    migrate(base)
+    scenario_problems = scenario_file_problems()
+    if platform is None and only is None:
+        return full_check(base, measure, check_render_scale, scenario_problems)
+    platform, lang = platform or "iphone", lang or "en"
+    out = gallery_dir(platform, lang)
+    load_manifest(out)
+    build_page(base)
+    problems, manifest, skipped = check_gallery(out, lang, only, measure, check_render_scale)
+    problems = scenario_problems + problems
+    mark = " (partial)"
     if problems:
         print(f"CHECK FAILED [{lang}]{mark} ({len(problems)}):")
         for problem in problems:
             print("  " + problem)
         sys.exit(1)
-    print(f"CHECK OK [{lang}]{mark}: {len(manifest)} cards, light and dark complete and correctly rendered"
+    print(f"CHECK OK [{lang}]{mark}: {len(manifest)} cards on {platform}, light and dark complete and correctly rendered"
           + (f" ({len(skipped)} skipped, not rendered on this pass)" if skipped else "")
           + (" (measure mode: peek and sheet thresholds not enforced)" if measure else ""))
     # Each skipped card on its own line, with its reason.
-    for e in manifest:
-        if e.get("skipped"):
-            print(f"{e['slug']} skipped: {e['skipped']}")
+    for e in skipped:
+        print(f"{e['slug']} skipped: {e['skipped']}")
+
+
+def full_check(base, measure, check_render_scale, problems):
+    """The check of a whole previews/ tree: English on every device complete against its scenario list, every other
+    language folder against its own manifest, and no PNG outside a gallery, a Mac window or the artwork."""
+    build_page(base)
+    galleries, mac = device_galleries(base)
+    problems = list(problems)
+    scenarios = {}   # device -> the slugs its English import recorded
+    for device in PLATFORMS:
+        if (device, "en") not in galleries:
+            problems.append(f"{device}/en: no gallery (scripts/snapshot-gallery.sh --device {device})")
+            continue
+        recorded = base / device / "en" / "scenarios.json"
+        if recorded.is_file():
+            scenarios[device] = json.loads(recorded.read_text(encoding="utf-8"))
+        else:
+            problems.append(f"{device}/en: imported before the layout change, render it again (scripts/snapshot-gallery.sh --device {device})")
+    english_cards, checked, skipped = 0, [], []
+    for (device, lang), _ in sorted(galleries.items(), key=lambda item: (PLATFORMS.index(item[0][0]), language_order(item[0][1]))):
+        folder = f"{device}/{lang}"
+        found, manifest, skips = check_gallery(base / device / lang, lang, None, measure, check_render_scale)
+        problems += [f"{folder}: {problem}" for problem in found]
+        skipped += [f"{folder}/{e['slug']} skipped: {e['skipped']}" for e in skips]
+        if lang == "en":
+            english_cards += len(manifest)
+            if not manifest:
+                problems.append(f"{folder}: no card (an empty gallery is a missing one: scripts/snapshot-gallery.sh --device {device})")
+            if device in scenarios:
+                have = {e["slug"] for e in manifest}
+                problems += [f"{folder}: not rendered: {slug}" for slug in scenarios[device] if slug not in have]
+        else:
+            checked.append(f"{folder} ({len(manifest)} cards)")
+            if device in scenarios:
+                problems += [f"{folder}: no longer a scenario: {e['slug']}" for e in manifest if e["slug"] not in scenarios[device]]
+    everything = set().union(*map(set, scenarios.values())) if scenarios else set()
+    for device in PLATFORMS:
+        if device in scenarios:
+            problems += [f"{device}/en: scenario not in this gallery: {slug}" for slug in sorted(everything - set(scenarios[device]))]
+    named = slide_names()
+    for png in sorted(base.rglob("*.png")):
+        relative = png.relative_to(base)
+        parts = relative.parts
+        if len(parts) == 3 and parts[0] in PLATFORMS and (base / parts[0] / parts[1] / "manifest.json").is_file():
+            continue   # judged with its gallery
+        if len(parts) == 3 and parts[0] == "mac" or len(parts) == 2 and parts[0] == "artwork":
+            if f"{parts[0]}/{png.stem}" not in named:
+                problems.append(f"stray image (no slide names it): {relative}")
+            continue
+        problems.append(f"stray image (no gallery): {relative}")
+    for lang, names in sorted(mac.items(), key=lambda item: language_order(item[0])):
+        checked.append(f"mac/{lang} ({len(names)} window{'' if len(names) == 1 else 's'})")
+    if problems:
+        print(f"CHECK FAILED [en] ({len(problems)}):")
+        for problem in problems:
+            print("  " + problem)
+        sys.exit(1)
+    print(f"CHECK OK [en]: {english_cards} cards on iphone, ipad and duo, light and dark complete and correctly rendered"
+          + (f" ({len(skipped)} skipped, not rendered on this pass)" if skipped else "")
+          + (" (measure mode: peek and sheet thresholds not enforced)" if measure else ""))
+    if checked:
+        print("also checked: " + ", ".join(checked))
+    for line in skipped:
+        print(line)
 
 
 def do_coverage_views():
@@ -697,8 +949,8 @@ def do_coverage_views():
         print("  " + view)
 
 
-def do_coverage(xcresult, lang):
-    """Writes previews/<lang>/coverage.json from the xFractal.app target of an xcresult bundle and rebuilds the page."""
+def do_coverage(xcresult):
+    """Writes previews/iphone/en/coverage.json from the xFractal.app target of an xcresult bundle and rebuilds the page."""
     def fail(why):
         print(f"no app coverage in {xcresult}: {why}", file=sys.stderr)
         sys.exit(2)
@@ -728,12 +980,11 @@ def do_coverage(xcresult, lang):
     except (ValueError, KeyError, TypeError) as error:
         fail(f"unreadable report ({error!r})")
     files.sort(key=lambda f: (f["covered"] / f["executable"] if f["executable"] else 1.0, f["path"]))
-    out = output_dir(lang)
+    out = gallery_dir("iphone", "en")
     out.mkdir(parents=True, exist_ok=True)
     (out / "coverage.json").write_text(
         json.dumps({"covered": covered, "executable": executable, "files": files}, indent=2), encoding="utf-8")
-    if (out / "manifest.json").exists():
-        build_page(load_manifest(out), out, lang)
+    build_page(base_dir())
     print(f"app coverage {percent(covered, executable)} ({covered} of {executable} lines) into {out}/coverage.json")
 
 
@@ -760,25 +1011,32 @@ def main():
     parser.add_argument("--partial", action="store_true")
     parser.add_argument("--check", action="store_true")
     parser.add_argument("--measure", action="store_true")
+    parser.add_argument("--page", action="store_true")
     parser.add_argument("--coverage-views", action="store_true")
     parser.add_argument("--coverage", type=Path, metavar="XCRESULT")
-    parser.add_argument("--lang", default="en")
+    parser.add_argument("--lang")
     parser.add_argument("--only", metavar="PATTERN")
-    parser.add_argument("--platform", choices=PLATFORMS, default="iphone")
+    parser.add_argument("--platform", choices=PLATFORMS)
     opts = parser.parse_args()
-    global PLATFORM
-    PLATFORM = opts.platform
     if opts.only is not None and not opts.check:
         parser.error("--only goes with --check (the partial check)")
+    if opts.check and opts.platform is None and opts.only is None and opts.lang is not None:
+        parser.error("--lang goes with --platform or --only: the full check judges every language")
+    if opts.coverage and (opts.platform not in (None, "iphone") or opts.lang not in (None, "en")):
+        parser.error("--coverage is the app's, not a device's or a language's: no --platform other than iphone, no --lang other than en")
     if opts.source:
-        do_import(opts.source, opts.partial, opts.lang)
+        do_import(opts.source, opts.partial, opts.platform or "iphone", opts.lang or "en")
+    if opts.page:
+        migrate(base_dir())
+        build_page(base_dir())
     if opts.check:
-        do_check(opts.lang, opts.measure, only=opts.only)
+        do_check(opts.platform, opts.lang, opts.measure, only=opts.only)
     if opts.coverage:
-        do_coverage(opts.coverage, opts.lang)
+        migrate(base_dir())
+        do_coverage(opts.coverage)
     if opts.coverage_views:
         do_coverage_views()
-    if not (opts.source or opts.check or opts.coverage or opts.coverage_views):
+    if not (opts.source or opts.check or opts.coverage or opts.coverage_views or opts.page):
         parser.print_help()
 
 

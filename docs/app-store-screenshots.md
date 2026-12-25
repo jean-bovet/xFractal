@@ -6,15 +6,15 @@ seam. The slides (captures, phone angles, backgrounds, headlines in the eleven s
 `AppStore/screenshots.json`; the `/app-store-screenshots` skill renders, reviews and uploads them.
 
 ```sh
-scripts/snapshot-gallery.sh          # the captures, into previews/en/
-app-store-screenshots                # -> .build/app-store-screenshots/<locale>/NN-<slide>.png + index.html
+scripts/snapshot-gallery.sh          # the captures, into previews/iphone/en/
+app-store-screenshots --captures previews/iphone   # -> .build/app-store-screenshots/<locale>/NN-<slide>.png + index.html
 ```
 
 - 1320 x 2868 (`APP_IPHONE_67`), at most 10 per language; files are numbered in display order, and a pair
   (`"panels": 2`) must stay adjacent.
 - The captures are 2x (804 px wide). Each store language shows the app in its own language: `/app-store-screenshots`
   renders the slides' captures with `--only … --lang fr,de,it,es,pt-BR,ja,tr,ar,he` (the Mac: `scripts/snapshot-mac.sh --lang fr,de,it,es,pt-BR,ja,tr,ar,he`)
-  right before the slides; the gallery itself stays English.
+  right before the slides (the iPhone's captures are in `previews/iphone/<lang>/`); the gallery itself stays English.
 - iPad: `app-store-screenshots --config AppStore/screenshots-ipad.json --captures previews/ipad` (2064 x 2752,
   `APP_IPAD_PRO_3GEN_129`, the same slides and headlines in iPad frames). Mac: `--config AppStore/screenshots-mac.json`
   (2880 x 1800, `APP_DESKTOP`: the real window under a centred one-line headline; the hero says "scroll", not "pinch").

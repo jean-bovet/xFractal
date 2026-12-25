@@ -21,7 +21,7 @@ xFractal: `xFractal.xcodeproj` (checked in; the script builds it as it is),
 scheme `xFractal-iOS`, hosted unit-test target `xFractalGalleryTests` (`GalleryTests/`). Files: `GalleryFixtures.swift` (every
 scenario's seeded state, journal, sheet, scroll and size, defined once), `GalleryScenarios.swift` (the list, built from the
 fixtures), `GalleryHarness.swift` (mount, readiness, capture, validation), `SnapshotGalleryTests.swift` (the render test) and
-`GalleryScenarioTests.swift` (plain tests of the harness, run with every gallery run). Output: `previews/en/` (gitignored; every language has its own folder, nothing sits at the root of `previews/` but `artwork/`). Groups:
+`GalleryScenarioTests.swift` (plain tests of the harness, run with every gallery run). Output: `previews/iphone/en/` (gitignored; one folder per device and language, and one page at the top, `previews/index.html`). Groups:
 Board, Controls, iPhone Duo · inner display. Test region: `US` (the default; every pass of the gallery and of the Mac
 window uses it in English). There is no approved visual spec: read the cards and judge. The plan and its
 outcome (measurements, thresholds, findings) are in `planning/gallery-scenarios-plan.md`. `GalleryTests/` is the iOS test target;
@@ -47,10 +47,11 @@ a full language pass to the gallery. Two exceptions share one `--lang` option of
   emptied first, never checked in). xFractal has store captures per language, so its review runs use `--lang`.
 The gallery page that counts, its gate and `CHECK OK [en]` stay English.
 xFractal: `--lang fr,de,it,es,pt-BR,ja,tr,ar,he` on `scripts/snapshot-gallery.sh` and `scripts/snapshot-mac.sh`
-renders into `previews/<lang>/` (`previews/ipad/<lang>/`, `previews/duo/<lang>/`, `previews/mac/<lang>/`). Its review set
+renders into `previews/iphone/<lang>/` (`previews/ipad/<lang>/`, `previews/duo/<lang>/`, `previews/mac/<lang>/`). Its review set
 is the store captures (the `--only` list of `/app-store-screenshots`) plus `controls` (every Controls sheet, the screens
-with the most words). Unlike the reference, the gallery script builds a page and runs the partial check for each
-language folder too (the peek check mirrors for `ar` and `he`); a language's result is not the gate.
+with the most words). The one page shows every language (a picker beside the appearance switch), each device's pass
+runs the partial check of its own folder, and the full check judges every language folder it finds, each against its
+own manifest (the peek check mirrors for `ar` and `he`); only the English result gives the gate's line.
 
 26 scenarios, 52 images. **The iPhone Duo · inner display group** (9 scenarios) are the fixed-size windows of the
 iPhone Duo bullet below (the window and the hosting controller carry the regular size class override; 2853 x 2007 px). The Controls there are an inspector **column** beside the board (landscape) or laid over it with the
@@ -89,7 +90,8 @@ release is not cut short; a later one stops the cleanup.
 ## Run: `scripts/snapshot-gallery.sh`
 
 ```
-scripts/snapshot-gallery.sh                     # every scenario; the simulator goes back to the pool
+scripts/snapshot-gallery.sh                     # every scenario on the iPhone; the simulator goes back to the pool
+scripts/snapshot-gallery.sh --device all        # the full gallery: iPhone, iPad and Duo one after the other, then the full check
 scripts/snapshot-gallery.sh --only "settings,list" # a subset: comma-separated substrings of names or slugs
 scripts/snapshot-gallery.sh --device ipad       # one device (when the repo renders several)
 scripts/snapshot-gallery.sh --device duo        # the iPhone Duo: outer display and fixed-size inner poses -> previews/duo/en/
@@ -98,22 +100,26 @@ scripts/snapshot-gallery.sh --no-open           # do not open the page (agents, 
 
 - **Done = `CHECK OK [en]: <n> cards, light and dark complete and correctly lit`**, then each skipped card as
   `<slug> skipped: <why>`, and after a partial import how many cards it rendered and how many were kept from earlier
-  imports (xFractal's script prints `CHECK OK [en]: <n> cards, light and dark complete and correctly rendered
-  (<k> skipped, not rendered on this pass)`, `<n>` counting every card of the page, then the skipped lines; the
-  rendered and kept counts are on the `imported …` line above it; an `--only` run's line is the partial check's,
-  `CHECK OK [en] (partial): <n> cards, …`, `<n>` counting the cards its pattern names). Then read the new or changed PNGs in both appearances (see Report). `simpool status` shows nothing
+  imports (xFractal's script prints `CHECK OK [en]: <n> cards on iphone, ipad and duo, light and dark complete and
+  correctly rendered (<k> skipped, not rendered on this pass)` after `--device all`, `<n>` counting the English cards
+  of the three devices, then `also checked: …` (the other language folders and the Mac windows) and the skipped lines
+  (`<device>/<lang>/<slug> skipped: <why>`); the rendered and kept counts are on the `imported …` line above it. A
+  one-device run ends with that device's pass and an `--only` run with the partial check of its pattern, both
+  `CHECK OK [en] (partial): <n> cards on <device>, …`). Then read the new or changed PNGs in both appearances (see Report). `simpool status` shows nothing
   leased by the run.
 - **A partial run checks only what it rendered.** An `--only` run (or one platform's pass) ends with the
   **partial check**: only its scenarios, on the platforms it rendered, are judged, so it passes in a fresh worktree
   with no earlier gallery. A scope that selects nothing (an `--only` that names no scenario, an empty or unknown
   platform) fails: it never passes with zero cards. That is how `/develop`'s landing gate runs, and it prints
-  `CHECK OK [en] (partial): <n> cards`. The **full check** (every scenario on every platform) follows a full render:
-  `/testflight`'s full run, or a full gallery run by hand.
+  `CHECK OK [en] (partial): <n> cards on <device>`. The **full check** (every scenario on every platform) follows a full
+  render: `scripts/snapshot-gallery.sh --device all` (`/testflight`'s full run), or by hand.
 - **A run of several platforms checks each pass, then the whole.** After each platform's import the script runs
   that platform's partial check (`--check --platform <p>`), so a stale folder of a platform still due in the run
   never stops an earlier pass; one full check follows the last import. An `--only` run ends each pass with
-  `--check --only <pattern> --platform <p>` and no full check. xFractal's script renders one device per run
-  (`--device`), each into its own gallery with its own check: no run spans several platforms.
+  `--check --only <pattern> --platform <p>` and no full check. xFractal's `--device all` is that run: the script runs
+  itself once per device (iPhone, iPad, Duo), each pass leasing, building, testing, importing and checking its own
+  folder (`--check --platform <p>`, the partial line) and giving its simulator back before the next starts, then runs
+  the one full check. A bare run, or one `--device`, renders one device and ends with its pass.
 - **One gallery run at a time per repo**: a script that can be run from several worktrees takes a lock in the
   shared git directory, so two of them never render at once. It takes the lock **before** leasing a
   simulator (no lease is held while it waits), waits a bounded time (10 min, say), then exits 75 naming the holder,
@@ -148,10 +154,13 @@ with `simpool release <udid> --app ch.arizonasoftware.xfractal` by the exit trap
 script never boots, shuts down, creates or erases one. `SIMULATOR_UDID` names the caller's simulator instead (pool or
 fallback: used as it is, never leased, released, booted or shut down). Both `xcodebuild` commands run under `buildlock --folder <DerivedData>`
 (the test with `--no-slot`), DerivedData `${XFRACTAL_SNAPSHOT_DD:-~/Library/Developer/Xcode/DerivedData/xFractal-snapshots}`.
-The run builds once and runs the whole gallery target, so the plain harness tests gate every render. A full run ends with
-`preview-gallery.py --check`; an `--only` run with `--check --only "<its pattern>" --platform <its device>`, the partial
+The run builds once and runs the whole gallery target, so the plain harness tests gate every render. A run of one device
+ends with `preview-gallery.py --check --platform <its device>` (that device's pass); `--device all` ends with
+`preview-gallery.py --check`, the full check (not with `SIMULATOR_UDID` or `--shutdown`: one simulator is not three);
+an `--only` run with `--check --only "<its pattern>" --platform <its device>`, the partial
 check (the pattern's terms read as the test reads them: a pattern with no term is a full run; an `--only artwork` run
-renders no card and says so instead). Each pass runs in English with `-testRegion US`.
+renders no card and says so instead). Each pass runs in English with `-testRegion US`. Each device reaches the page
+script as `--platform`, never through `PREVIEW_GALLERY_OUT`, which is always the top of `previews/`.
 
 Fallback (public repo: `simpool` or `buildlock` not on PATH): its own **xFractal Agent** simulator (created if missing),
 booted and shut down by the script, marker `${TMPDIR}/xfractal-snapshot-gallery.booted`, `xcodebuild` without `buildlock`;
@@ -222,7 +231,7 @@ One entry in the scenario list, and nothing in the app:
   `<slug>.dark.png`, no light slot and no pair rules, but the luminance rule still applies.
 - `scripts/preview-gallery.py --coverage-views` lists view types no scenario names (informational: most are parts
   of other screens). `--coverage XCRESULT [--lang en]` reads the xFractal.app target of a result bundle into
-  `previews/<lang>/coverage.json` (least covered file first) and adds an "App coverage" section to the page. The bundle
+  `previews/iphone/en/coverage.json` (the app's, not a device's or a language's: `--platform`/`--lang` other than iphone/en exit 2; least covered file first) and adds an "App coverage" section to the page. The bundle
   comes from the test gate of `AGENTS.md` run with `-enableCodeCoverage YES -resultBundlePath .build/app-coverage.xcresult`
   (`snapshot-gallery.sh` collects none; see the docstring at the top of the script). It validates the bundle
   (`xcrun xccov`) before touching the gallery folder and exits 2 on failure (a bundle without that target too), leaving
@@ -241,11 +250,11 @@ One entry in the scenario list, and nothing in the app:
    `<slug>.dark.png`, releases the window, and writes `manifest.json` (name, group, slug, size, and the window in
    points and the capture scale (`points`, `scale`) of **every** scenario) so the page script never parses Swift.
    A scenario fails when its window's settled size differs from the requested one. It swaps the host app's own shared loader for the stub too.
-3. **`scripts/preview-gallery.py`**: `--import DIR [--partial]` (replace the gallery, or only the files of an
+3. **`scripts/preview-gallery.py`**: `--import DIR [--partial] [--platform P] [--lang L]` (replace the gallery, or only the files of an
    `--only` run; a partial import also removes the images of scenarios the manifest no longer has, so a deleted or
-   renamed scenario leaves no stray PNG), `--check` (the full check) and `--check --only <pattern> [--platform iphone|ipad|duo]` (the partial
+   renamed scenario leaves no stray PNG; every import writes `scenarios.json`, the run's scenario list), `--check` (the full check) and `--check --only <pattern> [--platform iphone|ipad|duo]` (the partial
    check of one run's scenarios; `--check --platform <p>` alone judges one platform's pass; the platform names the
-   device's gallery, `previews/<lang>/` or `previews/<device>/<lang>/`), `--coverage-views`, `--coverage XCRESULT` (see above); with
+   device's gallery, `previews/<device>/<lang>/`), `--page` (migrate an old tree and rebuild the page), `--coverage-views`, `--coverage XCRESULT` (see above); with
    `scripts/preview-luminance.swift` for the lit check.
    **A public repo** (xFractal is one): the manifest and the page hold no absolute path, and the PNGs are written
    without metadata.
@@ -270,13 +279,26 @@ One entry in the scenario list, and nothing in the app:
    whole gallery, or of one platform) clears that scope's images and keeps its coverage; `--check` lists every PNG
    in every folder and fails on one no scenario expects, wherever it lies (the top included); the full check
    follows the last import and covers every platform.
-   xFractal's layout is its own (item 7), not the default tree: one gallery per device and language, each a flat
-   folder with its own page: `previews/<lang>/` for the iPhone, `previews/ipad/<lang>/` and `previews/duo/<lang>/`,
-   each holding `index.html`, the PNGs, `manifest.json`, and `coverage.json` and `calibration.json` when written
-   (no `data/`, no `other/`: a stray image is reported where it lies). `previews/mac/<lang>/` holds the Mac windows
-   (PNGs only, no page or check) and `previews/artwork/` the store artwork. A full import clears its own folder's
-   images, page and manifest and keeps `coverage.json`; `--check` judges one folder (`--platform`, `--lang`), so
-   each device's run ends with its own check and no check spans the devices.
+   xFractal's layout is the per-platform variant above (item 7), with a language folder inside each platform:
+   ```
+   previews/
+     index.html                         the only page: every device, every language
+     iphone/<lang>/  ipad/<lang>/  duo/<lang>/
+                                        <slug>.png, <slug>.dark.png, manifest.json, scenarios.json, calibration.json
+                                        (and coverage.json in iphone/en/); no page below the top
+     mac/<lang>/<window>.png            the Mac windows (PNGs only)
+     artwork/<name>.png                 the store artwork
+   ```
+   (no `data/`, no `other/`: a stray image is reported where it lies). A full import clears its own folder's images,
+   manifest and calibration and keeps `coverage.json`, writes `scenarios.json` (the slugs of the run's own manifest,
+   which lists every scenario whatever `--only` rendered) and rebuilds the top page. The full check (`--check` alone, no
+   `--lang`) judges every folder in one run: English on the three devices (each with at least one card, an empty gallery being a missing one, and complete against its `scenarios.json`,
+   the three naming the same scenarios), every other language folder against its own manifest, and every PNG under
+   `previews/`: one outside a gallery is `stray image (no gallery)`; one in `mac/<lang>/` or `artwork/` must be named by a
+   store slide (`capture` and `backgroundImage` in `AppStore/*.json`). A tree of the older layout (`previews/<lang>/`
+   for the iPhone, a page in every folder, a manifest at the top) is moved by the first command that runs; a PNG at
+   the top is never deleted, the full check reports it; a gallery migrated that way has no `scenarios.json` and fails
+   the full check until its device is rendered again.
 4. **`scripts/snapshot-gallery.sh`**:
    - The simulator and builds per the global rules (`simpool`, `buildlock --folder <DerivedData>`):
      `SIMULATOR_UDID` if the caller passes one (never released), else `simpool acquire --spec iphone --pid $$`
@@ -337,13 +359,14 @@ One entry in the scenario list, and nothing in the app:
    never a language gallery page that counts.
 
 7. **Repo variants** are repo facts: a repo whose gallery is organised by language rather than platform
-   (per-language pages and checks) records that in its own copy. xFractal does: each pass renders into a language folder (`previews/en/`, `previews/ipad/en/`,
-   `previews/duo/en/`, `previews/mac/en/`), with a page and a `--check` per language folder (see the languages
-   paragraph above); only the English result is the gate.
+   (language folders inside each platform) records that in its own copy. xFractal does: each pass renders into a
+   device and language folder (`previews/iphone/en/`, `previews/ipad/en/`, `previews/duo/en/`, `previews/mac/en/`),
+   all shown on the one page at the top, with the full check over every folder (see the languages paragraph above);
+   only the English result gives the gate's line.
 
 ## Looking at a gallery as an agent
 
-A contact sheet per platform folder, per the global rules: `contact-sheet previews/en -o <scratch>/iphone.png`
+A contact sheet per platform folder, per the global rules: `contact-sheet previews/iphone/en -o <scratch>/iphone.png`
 (light and dark side by side, labelled; the other passes are `previews/ipad/en`, `previews/duo/en` and
 `previews/mac/en`); a single PNG only to check one detail.
 
@@ -363,9 +386,10 @@ stripped). xFractal's harness writes the scale: the Duo's inner poses
 (951 x 669 and 669 x 951 pt) at 3x, every other size at 2x. An `--only` run replaces only its own images (and removes those of deleted scenarios) and its partial check
 judges those scenarios only, by every rule above (a stray image counts only when it belongs to one of them; every other
 stray is the full check's business; a scope that matches nothing fails); the full
-check covers every scenario of the manifest. In xFractal a `--lang` folder gets its own page and partial check (see
-the languages paragraph above), never the gate. A `/develop` landing gate is done when the partial check of its scenarios
-passes; a full gallery (and `/testflight`'s full run) only when the full check [en] passes.
+check covers every scenario of the manifest. In xFractal the full check also judges every `--lang` folder it finds,
+each against its own manifest (see the languages paragraph above). A `/develop` landing gate is done when the partial
+check of its scenarios passes; a full gallery (`--device all`, and `/testflight`'s full run) only when the full check
+[en] passes.
 
 ## Converting a repo (from `#Preview`s)
 

@@ -40,14 +40,23 @@ run the `xcodebuild` part alone. The `/develop` skill's gates build once (`build
 ### Preview gallery
 
 ```sh
-scripts/snapshot-gallery.sh                 # all 26 scenarios -> previews/en/index.html (gitignored), then CHECK OK
+scripts/snapshot-gallery.sh --device all    # the full gallery: iPhone, iPad and Duo, 26 scenarios each -> previews/<device>/en/, the one page previews/index.html (gitignored), then CHECK OK [en]: 78 cards on iphone, ipad and duo
+scripts/snapshot-gallery.sh                 # the iPhone alone (the default) -> previews/iphone/en/, then its pass: CHECK OK [en] (partial): 26 cards on iphone
 scripts/snapshot-gallery.sh --only "julia"  # a subset, then CHECK OK [en] (partial): its cards
 scripts/snapshot-gallery.sh --device ipad   # the same scenarios on the iPad Pro 13-inch -> previews/ipad/en/ (Controls are columns there)
 scripts/snapshot-gallery.sh --device duo    # all 26 scenarios on the iPhone Duo -> previews/duo/en/
-scripts/snapshot-gallery.sh --only "…" --lang fr,de,it,es,pt-BR,ja,tr,ar,he # store captures only (/app-store-screenshots) -> previews/fr/, …
+scripts/snapshot-gallery.sh --only "…" --lang fr,de,it,es,pt-BR,ja,tr,ar,he # store captures only (/app-store-screenshots) -> previews/iphone/fr/, …
 scripts/snapshot-mac.sh                     # the Mac window (Tests/MacWindowSnapshotTests, off screen, 2x) -> previews/mac/en/
 python3 -m unittest discover -s scripts -p 'test_preview_gallery.py'   # page and check contract tests
 scripts/test_snapshot_gallery.sh                                      # lifecycle tests with stub simctl, simpool and buildlock
+scripts/test_snapshot_mac.sh                                          # the Mac script's three changes, with a stub xcodebuild
+```
+
+```
+previews/index.html                the only page: every device, every language
+previews/<iphone|ipad|duo>/<lang>/ <slug>.png, <slug>.dark.png, manifest.json, scenarios.json, calibration.json
+previews/mac/<lang>/               the Mac windows
+previews/artwork/                  the store artwork
 ```
 
 - The plain gallery tests run with every gallery run.
@@ -55,11 +64,17 @@ scripts/test_snapshot_gallery.sh                                      # lifecycl
   back with `simpool release` when the script ends, on success, failure or interrupt; both `xcodebuild` commands run under
   `buildlock`. The script never boots or shuts down a simulator itself. Without `simpool`/`buildlock` on PATH (a
   contributor's Mac) it falls back to its own **xFractal Agent** simulator, which it creates, boots and shuts down.
-- An `--only` run ends with the partial check of its own scenarios (`CHECK OK [en] (partial): <n> cards`), so it passes
-  in a fresh checkout; a full run ends with the full check of every scenario (`CHECK OK [en]: <n> cards`).
+- An `--only` run ends with the partial check of its own scenarios (`CHECK OK [en] (partial): <n> cards on <device>`),
+  so it passes in a fresh checkout; a one-device run with no `--only` ends with that device's pass, the same partial
+  line. The full check, `CHECK OK [en]: <n> cards on iphone, ipad and duo`, comes with `--device all` (or
+  `scripts/preview-gallery.py --check`): English on the three devices complete against the scenario list each import
+  recorded (`scenarios.json`), every language folder found, and no PNG outside a gallery, a Mac window or the artwork a
+  store slide names. A gallery migrated from the old layout (`previews/<lang>/` for the iPhone) is moved by the first
+  command that runs, but fails the full check until it is rendered again. `--device all` takes three simulators from
+  the pool, one after the other, and about three times as long as one device.
 - The gallery is English only; `--lang fr,de,it,es,pt-BR,ja,tr,ar,he` exists for the App Store screenshots alone, which
-  render just the slides' captures (`--only`: the script refuses another language without it) into `previews/fr/`, …
-  iPhone by default; `--device ipad` renders every scenario on the pool's iPad Pro 13-inch (M5) into its own gallery
+  render just the slides' captures (`--only`: the script refuses another language without it) into `previews/iphone/fr/`, …
+  iPhone by default; `--device ipad` renders every scenario on the pool's iPad Pro 13-inch (M5) into its own folder
   (`previews/ipad/en/`, its own simulator without the pool). The "iPhone Duo · inner display" group (9 scenarios) and the
   `--device duo` pass (`previews/duo/en/`, all 26 scenarios, folded outer display) are explained in the
   `/preview-gallery` skill.

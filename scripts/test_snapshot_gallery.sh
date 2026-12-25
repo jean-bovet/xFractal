@@ -22,7 +22,8 @@ setup() {   # $1 = state ("Booted"|"Shutdown"|"missing"), $2 = lastBootedAt
     unset STUB_OTHER_GONE_AFTER STUB_OTHER_AFTER STUB_PGREP STUB_LSTART STUB_NO_IDENT STUB_OTHER_ON_BOOTSTATUS \
         STUB_BOOTSTATUS_BLOCK STUB_BUILD_BLOCK STUB_TEST_BLOCK STUB_BUILD_FAIL STUB_TEST_MODE STUB_OTHER_DURING_BUILD \
         STUB_IDENT_AFTER STUB_BOOT_NOOP STUB_SHUTDOWN_FAIL_AFTER_TEST STUB_IGNORE_TERM STUB_ACQUIRE_FAIL STUB_ACQUIRE_BLOCK \
-        STUB_BOUNDARY STUB_BOUNDARY_en STUB_BOUNDARY_fr STUB_RELEASE_SLOW STUB_BOOT_STATUS STUB_BUILDLOCK_STATUS
+        STUB_BOUNDARY STUB_BOUNDARY_en STUB_BOUNDARY_fr STUB_RELEASE_SLOW STUB_BOOT_STATUS STUB_BUILDLOCK_STATUS \
+        STUB_BUILD_BLOCK_NTH STUB_TEST_BLOCK_DEVICE STUB_TEST_FAIL_DEVICE
     : > "$STUB_LOG"
     if [ "$1" = missing ]; then
         echo '{"devices": {"iOS 27.0": []}}' > "$STUB_STATE"
@@ -51,13 +52,14 @@ json.dump(data, open(sys.argv[1], "w"))
 PY
 }
 set_state() {
-    python3 - "$STUB_STATE" "$1" <<'PY'
+    python3 - "$STUB_STATE" "$1" "${2:-}" <<'PY'
 import json, os, sys
-path, state = sys.argv[1:3]
+path, state, udid = sys.argv[1:4]
 data = json.load(open(path))
 for devices in data["devices"].values():
     for d in devices:
-        if d["name"] != "xFractal Agent": continue
+        # The device simctl was asked about (the iPad and the Duo have their own simulators in the fallback), else ours.
+        if (udid and d["udid"] != udid) or (not udid and d["name"] != "xFractal Agent"): continue
         d["state"] = state
         if state == "Booted" and not os.environ.get("STUB_NO_IDENT") and not os.environ.get("STUB_IDENT_AFTER"): d["lastBootedAt"] = "boot-new"
 json.dump(data, open(path, "w"))
@@ -93,13 +95,13 @@ json.dump(data, open(sys.argv[1], "w"))
 PY
         fi
         cat "$STUB_STATE" ;;
-    boot) [ -n "${STUB_BOOT_STATUS:-}" ] && exit "$STUB_BOOT_STATUS"; [ -n "${STUB_BOOT_NOOP:-}" ] || set_state Booted ;;
+    boot) [ -n "${STUB_BOOT_STATUS:-}" ] && exit "$STUB_BOOT_STATUS"; [ -n "${STUB_BOOT_NOOP:-}" ] || set_state Booted "$3" ;;
     bootstatus)
         fails bootstatus && exit 1
         [ -n "${STUB_BOOTSTATUS_BLOCK:-}" ] && { echo $$ > "$TMPDIR/boot.pid"; if [ -n "${STUB_IGNORE_TERM:-}" ]; then trap '' TERM; while :; do sleep 0.2; done; fi; exec sleep 60; }
         [ -n "${STUB_OTHER_ON_BOOTSTATUS:-}" ] && add_other Midway
         exit 0 ;;
-    shutdown) fails shutdown && { echo "shutdown refused" >&2; exit 1; }; set_state Shutdown ;;
+    shutdown) fails shutdown && { echo "shutdown refused" >&2; exit 1; }; set_state Shutdown "$3" ;;
     create) echo "$UDID_NEW" ;;
 esac
 STUB
@@ -107,8 +109,13 @@ STUB
 #!/bin/bash
 echo "xcodebuild $*" >> "$STUB_LOG"
 [ -s "$XFRACTAL_SNAPSHOT_LOCK" ] && cp "$XFRACTAL_SNAPSHOT_LOCK" "$TMPDIR/lock.seen"   # the holder's line, mid-run
+[ -s "$XFRACTAL_SNAPSHOT_LOCK" ] && cat "$XFRACTAL_SNAPSHOT_LOCK" >> "$TMPDIR/lock.lines"   # ... and every line it ever showed
 case "$1" in
     build-for-testing)
+        if [ -n "${STUB_BUILD_BLOCK_NTH:-}" ]; then   # block the Nth build only (a later pass of --device all)
+            n=$(( $(cat "$TMPDIR/builds" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$TMPDIR/builds"
+            [ "$n" = "$STUB_BUILD_BLOCK_NTH" ] && { echo $$ > "$TMPDIR/xcb.pid"; exec sleep 60; }
+        fi
         [ -n "${STUB_BUILD_BLOCK:-}" ] && { echo $$ > "$TMPDIR/xcb.pid"; if [ -n "${STUB_IGNORE_TERM:-}" ]; then trap '' TERM; while :; do sleep 0.2; done; fi; exec sleep 60; }
         [ -n "${STUB_BUILD_FAIL:-}" ] && exit 1
         if [ -n "${STUB_OTHER_DURING_BUILD:-}" ]; then
@@ -122,6 +129,10 @@ PY
         exit 0 ;;
     test-without-building)
         echo "TEST_RUNNER_XFRACTAL_SNAPSHOT_DEVICE=${TEST_RUNNER_XFRACTAL_SNAPSHOT_DEVICE:-}" >> "$STUB_LOG"
+        echo "TEST_RUNNER_XFRACTAL_ARTWORK_DIR=${TEST_RUNNER_XFRACTAL_ARTWORK_DIR:-}" >> "$STUB_LOG"
+        # One device's test only (a pass of --device all): it blocks, or fails.
+        [ -n "${STUB_TEST_FAIL_DEVICE:-}" ] && [ "${TEST_RUNNER_XFRACTAL_SNAPSHOT_DEVICE:-}" = "$STUB_TEST_FAIL_DEVICE" ] && exit 1
+        [ -n "${STUB_TEST_BLOCK_DEVICE:-}" ] && [ "${TEST_RUNNER_XFRACTAL_SNAPSHOT_DEVICE:-}" = "$STUB_TEST_BLOCK_DEVICE" ] && { echo $$ > "$TMPDIR/xcb.pid"; exec sleep 60; }
         [ -n "${STUB_TEST_BLOCK:-}" ] && { echo $$ > "$TMPDIR/xcb.pid"; if [ -n "${STUB_IGNORE_TERM:-}" ]; then trap '' TERM; while :; do sleep 0.2; done; fi; exec sleep 60; }
         case "${STUB_TEST_MODE:-ok}" in
             fail) exit 1 ;;
@@ -129,7 +140,7 @@ PY
             badcheck) mkdir -p "$TEST_RUNNER_XFRACTAL_SNAPSHOT_DIR"
                       echo '[{"name":"A","group":"G","slug":"a","size":{"w":4,"h":4},"points":[4,4],"scale":2,"kinds":[]}]' > "$TEST_RUNNER_XFRACTAL_SNAPSHOT_DIR/manifest.json" ;;
             nomatch) mkdir -p "$TEST_RUNNER_XFRACTAL_SNAPSHOT_DIR"; echo '[]' > "$TEST_RUNNER_XFRACTAL_SNAPSHOT_DIR/manifest.json" ;;
-            # A full run renders no card (an empty manifest); an --only run one card per term of its pattern (slug = the
+            # A full run renders one card ("screen"); an --only run one card per term of its pattern (slug = the
             # term; "artwork" names no scenario), 4 x 4 pt at 2x, light and dark, so its partial check has cards to judge.
             *) mkdir -p "$TEST_RUNNER_XFRACTAL_SNAPSHOT_DIR"
                python3 - "$TEST_RUNNER_XFRACTAL_SNAPSHOT_DIR" "${TEST_RUNNER_XFRACTAL_SNAPSHOT_ONLY:-}" <<'PY'
@@ -142,7 +153,9 @@ def png(a, b):
     return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 8, 8, 8, 2, 0, 0, 0))
             + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
 manifest = []
-for term in [t.strip().lower() for t in only.split(",") if t.strip() and t.strip().lower() != "artwork"]:
+terms = [t.strip().lower() for t in only.split(",") if t.strip() and t.strip().lower() != "artwork"]
+if not only.strip(): terms = ["screen"]   # a full run renders one card (an empty gallery fails the full check)
+for term in terms:
     manifest.append({"name": term, "group": "G", "slug": term, "size": {"w": 4, "h": 4}, "points": [4, 4], "scale": 2, "kinds": []})
     open(f"{out}/{term}.png", "wb").write(png((250, 250, 250), (200, 200, 200)))
     open(f"{out}/{term}.dark.png", "wb").write(png((10, 10, 10), (50, 50, 50)))
@@ -755,7 +768,9 @@ pool_run() {
     gallery --no-open; local status=$?
     expect pool_run "exits zero" [ "$status" = 0 ]
     expect pool_run "reached CHECK OK" grep -q "CHECK OK" "$T/out.log"
-    expect pool_run "a full run ends with the full check" grep -q "^CHECK OK \[en\]: " "$T/out.log"
+    expect pool_run "a one-device run ends with that device's pass (the partial line)" grep -q "^CHECK OK \[en\] (partial): .* on iphone" "$T/out.log"
+    expect pool_run "no full check" bash -c '! grep -q "^CHECK OK \[en\]: " "$0"' "$T/out.log"
+    expect pool_run "the gallery is previews/iphone/en" [ -f "$T/previews/iphone/en/manifest.json" ]
     expect pool_run "leased an iphone for its own process" called "simpool acquire --spec iphone --pid "
     expect pool_run "built under buildlock on the DerivedData folder" called "buildlock --folder $T/dd --log .*build.log -- xcodebuild build-for-testing"
     expect pool_run "tested under buildlock without a build slot" called "buildlock --folder $T/dd --log .*test-en.log --no-slot -- xcodebuild test-without-building"
@@ -769,16 +784,16 @@ pool_run() {
     no_simctl_lifecycle pool_run
 }
 
-pool_opens_the_en_page() {   # without --no-open the page that opens is the English one, in its en/ folder
+pool_opens_the_en_page() {   # without --no-open the page that opens is the one page, previews/index.html, whatever the device
     pool_setup
     gallery; local status=$?
     expect pool_opens_the_en_page "exits zero" [ "$status" = 0 ]
-    expect pool_opens_the_en_page "page in previews/en" [ -f "$T/previews/en/index.html" ]
-    expect pool_opens_the_en_page "nothing at the root of previews" [ ! -f "$T/previews/index.html" ]
-    expect pool_opens_the_en_page "opened previews/en/index.html" called "open .*previews/en/index.html"
+    expect pool_opens_the_en_page "the only page is previews/index.html" bash -c '[ "$(find "$0" -name index.html | wc -l | tr -d " ")" = 1 ] && [ -f "$0/index.html" ]' "$T/previews"
+    expect pool_opens_the_en_page "opened previews/index.html" called "open .*previews/index.html"
     pool_setup
     gallery --device ipad; status=$?
-    expect pool_opens_the_en_page "ipad: opened previews/ipad/en/index.html" called "open .*previews/ipad/en/index.html"
+    expect pool_opens_the_en_page "ipad: opened previews/index.html" called "open .*previews/index.html"
+    expect pool_opens_the_en_page "ipad: no page in its folder" [ ! -e "$T/previews/ipad/en/index.html" ]
 }
 
 pool_given_udid() {   # SIMULATOR_UDID with the pool: the caller's simulator, no lease taken, nothing released
@@ -806,11 +821,20 @@ pool_only_fresh() {
 # An --only run beside an earlier gallery that lacks another scenario: the full check would fail it, the partial one not.
 pool_only_beside_a_gallery() {
     pool_setup
-    mkdir -p "$T/previews/en"
-    echo '[{"name":"Other","group":"G","slug":"other","size":{"w":4,"h":4},"points":[4,4],"scale":2,"kinds":[]}]' > "$T/previews/en/manifest.json"
+    mkdir -p "$T/previews/iphone/en"
+    echo '[{"name":"Other","group":"G","slug":"other","size":{"w":4,"h":4},"points":[4,4],"scale":2,"kinds":[]}]' > "$T/previews/iphone/en/manifest.json"
     gallery --only board --no-open; local status=$?
     expect pool_only_beside_a_gallery "exits zero" [ "$status" = 0 ]
-    expect pool_only_beside_a_gallery "judged its one card" grep -q "^CHECK OK \[en\] (partial): 1 cards" "$T/out.log"
+    expect pool_only_beside_a_gallery "judged its one card" grep -q "^CHECK OK \[en\] (partial): 1 cards on iphone" "$T/out.log"
+    # The same earlier gallery in the old flat folder: the run migrates it first and still passes.
+    pool_setup
+    mkdir -p "$T/previews/en"
+    echo '[{"name":"Other","group":"G","slug":"other","size":{"w":4,"h":4},"points":[4,4],"scale":2,"kinds":[]}]' > "$T/previews/en/manifest.json"
+    gallery --only board --no-open; status=$?
+    expect pool_only_beside_a_gallery "flat gallery: exits zero" [ "$status" = 0 ]
+    expect pool_only_beside_a_gallery "flat gallery: migrated" grep -q "^migrated the flat gallery: 1 file(s) moved" "$T/out.log"
+    expect pool_only_beside_a_gallery "flat gallery: the flat folder is gone" [ ! -e "$T/previews/en" ]
+    expect pool_only_beside_a_gallery "flat gallery: judged its one card" grep -q "^CHECK OK \[en\] (partial): 1 cards on iphone" "$T/out.log"
 }
 
 pool_only_check_fails() {   # the partial check is a gate: a pattern whose card the run did not render fails it
@@ -829,11 +853,12 @@ pool_only_artwork() {   # the artwork alone renders no card: nothing to check, n
     expect pool_only_artwork "no check line" bash -c '! grep -q "^CHECK " "$0"' "$T/out.log"
 }
 
-pool_only_no_term() {   # a pattern with no term renders every scenario: a full run, with the full check
+pool_only_no_term() {   # a pattern with no term renders every scenario: a full run of the device, ending with its pass
     pool_setup
     gallery --only " , " --no-open; local status=$?
     expect pool_only_no_term "exits zero" [ "$status" = 0 ]
-    expect pool_only_no_term "ended with the full check" grep -q "^CHECK OK \[en\]: " "$T/out.log"
+    expect pool_only_no_term "ended with the device's pass" grep -q "^CHECK OK \[en\] (partial): .* on iphone" "$T/out.log"
+    expect pool_only_no_term "no full check" bash -c '! grep -q "^CHECK OK \[en\]: " "$0"' "$T/out.log"
 }
 
 pool_only_art_work() {   # only the exact term "artwork" skips the check: "art work" names no scenario and fails
@@ -847,8 +872,9 @@ pool_ipad_only() {   # --device ipad --only: the partial check reads the iPad's 
     pool_setup
     gallery --device ipad --only board --no-open; local status=$?
     expect pool_ipad_only "exits zero" [ "$status" = 0 ]
-    expect pool_ipad_only "partial check of its card" grep -q "^CHECK OK \[en\] (partial): 1 cards" "$T/out.log"
-    expect pool_ipad_only "page in previews/ipad/en" [ -f "$T/previews/ipad/en/index.html" ]
+    expect pool_ipad_only "partial check of its card" grep -q "^CHECK OK \[en\] (partial): 1 cards on ipad" "$T/out.log"
+    expect pool_ipad_only "gallery in previews/ipad/en" [ -f "$T/previews/ipad/en/manifest.json" ]
+    expect pool_ipad_only "PREVIEW_GALLERY_OUT is not rewritten" [ ! -e "$T/previews/ipad/ipad" ]
 }
 
 pool_ipad() {   # --device ipad: an iPad from the pool, its gallery in previews/ipad/, the iPhone gallery untouched
@@ -857,9 +883,11 @@ pool_ipad() {   # --device ipad: an iPad from the pool, its gallery in previews/
     expect pool_ipad "exits zero" [ "$status" = 0 ]
     expect pool_ipad "leased an ipad" called "simpool acquire --spec ipad --pid "
     expect pool_ipad "never an iphone" not_called "simpool acquire --spec iphone"
-    expect pool_ipad "page in previews/ipad/en" [ -f "$T/previews/ipad/en/index.html" ]
-    expect pool_ipad "nothing at the root of previews/ipad" [ ! -f "$T/previews/ipad/index.html" ]
-    expect pool_ipad "no iPhone page written" [ ! -f "$T/previews/index.html" ]
+    expect pool_ipad "gallery in previews/ipad/en" [ -f "$T/previews/ipad/en/manifest.json" ]
+    expect pool_ipad "PREVIEW_GALLERY_OUT is not rewritten" [ ! -e "$T/previews/ipad/ipad" ]
+    expect pool_ipad "no page below the top" [ ! -f "$T/previews/ipad/en/index.html" ]
+    expect pool_ipad "ended with the iPad's pass" grep -q "^CHECK OK \[en\] (partial): .* on ipad" "$T/out.log"
+    expect pool_ipad "no iPhone gallery written" [ ! -e "$T/previews/iphone" ]
     expect pool_ipad "released the lease" called "simpool release $POOL_UDID"
     no_simctl_lifecycle pool_ipad
 }
@@ -870,9 +898,10 @@ pool_duo() {   # --device duo: an iPhone Duo from the pool, its gallery in previ
     expect pool_duo "exits zero" [ "$status" = 0 ]
     expect pool_duo "leased a duo" called "simpool acquire --spec duo --pid "
     expect pool_duo "never an iphone" not_called "simpool acquire --spec iphone"
-    expect pool_duo "page in previews/duo/en" [ -f "$T/previews/duo/en/index.html" ]
-    expect pool_duo "nothing at the root of previews/duo" [ ! -f "$T/previews/duo/index.html" ]
-    expect pool_duo "no iPhone page written" [ ! -f "$T/previews/index.html" ]
+    expect pool_duo "gallery in previews/duo/en" [ -f "$T/previews/duo/en/manifest.json" ]
+    expect pool_duo "PREVIEW_GALLERY_OUT is not rewritten" [ ! -e "$T/previews/duo/duo" ]
+    expect pool_duo "no page below the top" [ ! -f "$T/previews/duo/en/index.html" ]
+    expect pool_duo "no iPhone gallery written" [ ! -e "$T/previews/iphone" ]
     expect pool_duo "the device reaches the test" bash -c 'grep -q "TEST_RUNNER_XFRACTAL_SNAPSHOT_DEVICE=duo" "$0"' "$STUB_LOG"
     expect pool_duo "released the lease" called "simpool release $POOL_UDID"
     no_simctl_lifecycle pool_duo
@@ -890,8 +919,8 @@ pool_french() {   # --lang fr: the test runs in French (region FR), its gallery 
     gallery --only board --lang fr --no-open; local status=$?
     expect pool_french "exits zero" [ "$status" = 0 ]
     expect pool_french "tested in French" called "-testLanguage fr -testRegion FR"
-    expect pool_french "page in previews/fr" [ -f "$T/previews/fr/index.html" ]
-    expect pool_french "no English page written" [ ! -f "$T/previews/en/index.html" ]
+    expect pool_french "gallery in previews/iphone/fr" [ -f "$T/previews/iphone/fr/manifest.json" ]
+    expect pool_french "no English gallery written" [ ! -e "$T/previews/iphone/en" ]
 }
 
 pool_regions() {   # --lang ja,pt-BR,he,ar: Japan's region is JP, Israel's IL, Saudi Arabia's SA, a locale's region is its own (pt-BR -> BR)
@@ -902,7 +931,7 @@ pool_regions() {   # --lang ja,pt-BR,he,ar: Japan's region is JP, Israel's IL, S
     expect pool_regions "tested in Brazilian Portuguese" called "-testLanguage pt-BR -testRegion BR"
     expect pool_regions "tested in Hebrew" called "-testLanguage he -testRegion IL"
     expect pool_regions "tested in Arabic" called "-testLanguage ar -testRegion SA"
-    expect pool_regions "page in previews/pt-BR" [ -f "$T/previews/pt-BR/index.html" ]
+    expect pool_regions "gallery in previews/iphone/pt-BR" [ -f "$T/previews/iphone/pt-BR/manifest.json" ]
 }
 
 pool_unknown_language() {
@@ -978,7 +1007,7 @@ boundary_refused() {   # $1 = case, $2 = the line the test printed ("" = none), 
     expect "$name" "names the line" grep -q "the boundary line 'gallery: boundaries isolation=0 network=0' is missing or a counter is not zero \[en\]: $3 (log: " "$T/out.log"
     expect "$name" "nothing imported" bash -c '! grep -q "^imported " "$0"' "$T/out.log"
     expect "$name" "no CHECK OK" bash -c '! grep -q "CHECK OK" "$0"' "$T/out.log"
-    expect "$name" "no gallery written" [ ! -e "$T/previews/en/manifest.json" ]
+    expect "$name" "no gallery written" [ ! -e "$T/previews/iphone/en/manifest.json" ]
     expect "$name" "lease released once" [ "$(grep -c "^simpool release $POOL_UDID" "$STUB_LOG")" = 1 ]
 }
 boundary_missing() { boundary_refused boundary_missing "" "no line"; }
@@ -996,7 +1025,7 @@ gallery: boundaries isolation=0 network=0" gallery --no-open; status=$?
     expect boundary_twice "exits 1" [ "$status" = 1 ]
     expect boundary_twice "says the line is not there once" grep -q "the boundary line appears 2 times in the log, not once \[en\] (log: " "$T/out.log"
     expect boundary_twice "nothing imported" bash -c '! grep -q "^imported " "$0"' "$T/out.log"
-    expect boundary_twice "no gallery written" [ ! -e "$T/previews/en/manifest.json" ]
+    expect boundary_twice "no gallery written" [ ! -e "$T/previews/iphone/en/manifest.json" ]
     expect boundary_twice "lease released once" [ "$(grep -c "^simpool release $POOL_UDID" "$STUB_LOG")" = 1 ]
 }
 
@@ -1005,9 +1034,9 @@ boundary_twice_per_language() {   # each language reads its own log: French prin
     STUB_BOUNDARY_fr="gallery: boundaries isolation=0 network=0
 gallery: boundaries isolation=0 network=0" gallery --no-open --only x --lang en,fr; local status=$?
     expect boundary_twice_per_language "exits 1" [ "$status" = 1 ]
-    expect boundary_twice_per_language "English was imported" [ -e "$T/previews/en/manifest.json" ]
+    expect boundary_twice_per_language "English was imported" [ -e "$T/previews/iphone/en/manifest.json" ]
     expect boundary_twice_per_language "French is refused" grep -q "the boundary line appears 2 times in the log, not once \[fr\]" "$T/out.log"
-    expect boundary_twice_per_language "French was not imported" [ ! -e "$T/previews/fr" ]
+    expect boundary_twice_per_language "French was not imported" [ ! -e "$T/previews/iphone/fr" ]
 }
 
 boundary_missing_fallback() {   # without the pool: the same gate, and the script's own boot is shut down
@@ -1024,9 +1053,9 @@ boundary_per_language() {   # each language's run is gated: English passes and i
     STUB_BOUNDARY_fr="" gallery --no-open --only x --lang en,fr; local status=$?
     expect boundary_per_language "exits 1" [ "$status" = 1 ]
     expect boundary_per_language "English passed its gate" grep -qx "\[en\] gallery: boundaries isolation=0 network=0" "$T/out.log"
-    expect boundary_per_language "English was imported" [ -e "$T/previews/en/manifest.json" ]
+    expect boundary_per_language "English was imported" [ -e "$T/previews/iphone/en/manifest.json" ]
     expect boundary_per_language "French is refused" grep -q "is missing or a counter is not zero \[fr\]: no line" "$T/out.log"
-    expect boundary_per_language "French was not imported" [ ! -e "$T/previews/fr" ]
+    expect boundary_per_language "French was not imported" [ ! -e "$T/previews/iphone/fr" ]
     expect boundary_per_language "lease released once" [ "$(grep -c "^simpool release $POOL_UDID" "$STUB_LOG")" = 1 ]
 }
 
@@ -1062,10 +1091,144 @@ pool_signalled_term_build() { pool_signalled TERM build; }
 pool_signalled_term_test() { pool_signalled TERM test; }
 pool_signalled_hup_test() { pool_signalled HUP test; }
 
+pool_artwork_follows_the_output_root() {   # the artwork goes beside the galleries: under PREVIEW_GALLERY_OUT, never the checkout's previews/
+    pool_setup
+    gallery --no-open; local status=$?
+    expect pool_artwork_follows_the_output_root "exits zero" [ "$status" = 0 ]
+    expect pool_artwork_follows_the_output_root "the test is given the output root's artwork folder" called "TEST_RUNNER_XFRACTAL_ARTWORK_DIR=$T/previews/artwork$"
+    expect pool_artwork_follows_the_output_root "nothing under the checkout's previews/" [ ! -e "$TREE/previews" ]
+}
+
+# --- --device all: the three devices one after the other, then the full check ---
+
+lease_order() { grep -E '^simpool (acquire|release)' "$STUB_LOG" | awk '{ print $2 ($2 == "acquire" ? ":" $4 : "") }' | tr '\n' ' '; }
+lease_order_is() { [ "$(lease_order)" = "$1 " ]; }
+page_opened_once() { [ "$(grep -c '^open ' "$STUB_LOG")" = 1 ]; }
+
+pool_all() {
+    pool_setup
+    gallery --device all --no-open; local status=$?
+    expect pool_all "exits zero" [ "$status" = 0 ]
+    expect pool_all "each lease is given back before the next is taken, iphone, ipad, duo" \
+        lease_order_is "acquire:iphone release acquire:ipad release acquire:duo release"
+    expect pool_all "three partial lines" bash -c '[ "$(grep -c "^CHECK OK \[en\] (partial): " "$0")" = 3 ]' "$T/out.log"
+    expect pool_all "one full check line" bash -c '[ "$(grep -c "^CHECK OK \[en\]: " "$0")" = 1 ]' "$T/out.log"
+    expect pool_all "the full line follows the last partial one" bash -c 'grep "^CHECK OK" "$0" | tail -1 | grep -q "^CHECK OK \[en\]: .* on iphone, ipad and duo"' "$T/out.log"
+    expect pool_all "every device is in its own folder" bash -c 'for d in iphone ipad duo; do [ -f "$0/previews/$d/en/manifest.json" ] || exit 1; done' "$T"
+    expect pool_all "the three devices reached the test" bash -c 'for d in iphone ipad duo; do grep -q "TEST_RUNNER_XFRACTAL_SNAPSHOT_DEVICE=$d" "$0" || exit 1; done' "$STUB_LOG"
+    expect pool_all "the Mac was kept awake once" bash -c '[ "$(grep -c "^caffeinate" "$0")" = 1 ]' "$STUB_LOG"
+    expect pool_all "the lock is free and the holder line empty" lock_free
+    expect pool_all "no holder line left" lock_file_empty
+    no_simctl_lifecycle pool_all
+    pool_setup
+    gallery --device all; status=$?
+    expect pool_all "without --no-open the page opens once" page_opened_once
+    expect pool_all "the page is previews/index.html" called "open .*previews/index.html"
+}
+
+pool_all_only() {
+    pool_setup
+    gallery --device all --only board --no-open; local status=$?
+    expect pool_all_only "exits zero" [ "$status" = 0 ]
+    expect pool_all_only "each pass ends with its partial line" bash -c 'for d in iphone ipad duo; do grep -q "^CHECK OK \[en\] (partial): 1 cards on $d" "$0" || exit 1; done' "$T/out.log"
+    expect pool_all_only "no full check" bash -c '! grep -q "^CHECK OK \[en\]: " "$0"' "$T/out.log"
+}
+
+pool_all_pass_fails() {   # the iPad's test fails: stops there
+    pool_setup
+    STUB_TEST_FAIL_DEVICE=ipad gallery --device all --no-open; local status=$?
+    expect pool_all_pass_fails "exits 1" [ "$status" = 1 ]
+    expect pool_all_pass_fails "the iPad's lease was given back, the Duo's never taken" lease_order_is "acquire:iphone release acquire:ipad release"
+    expect pool_all_pass_fails "no full check" bash -c '! grep -q "^CHECK OK \[en\]: " "$0"' "$T/out.log"
+    expect pool_all_pass_fails "the lock is free" lock_free
+}
+
+pool_all_full_check_fails() {   # a PNG at the top of previews/: the three passes pass, the full check fails and names it
+    pool_setup
+    mkdir -p "$T/previews"
+    printf 'x' > "$T/previews/stray.png"
+    gallery --device all --no-open; local status=$?
+    expect pool_all_full_check_fails "exits 1" [ "$status" = 1 ]
+    expect pool_all_full_check_fails "three passes passed" bash -c '[ "$(grep -c "^CHECK OK \[en\] (partial): " "$0")" = 3 ]' "$T/out.log"
+    expect pool_all_full_check_fails "the full check failed" grep -q "^CHECK FAILED \[en\]" "$T/out.log"
+    expect pool_all_full_check_fails "it names the PNG" grep -q "stray image (no gallery): stray.png" "$T/out.log"
+    expect pool_all_full_check_fails "the PNG is still there" [ -f "$T/previews/stray.png" ]
+}
+
+pool_all_signalled() {   # $1 = signal, $2 = what blocks the second pass (build|test)
+    local sig="$1" phase="$2" want name="pool_all_signalled_$(echo "$1" | tr A-Z a-z)_$2" pid i
+    case "$sig" in INT) want=130 ;; TERM) want=143 ;; HUP) want=129 ;; esac
+    pool_setup
+    case "$phase" in build) export STUB_BUILD_BLOCK_NTH=2 ;; test) export STUB_TEST_BLOCK_DEVICE=ipad ;; esac
+    python3 -c 'import os, signal, sys; signal.signal(signal.SIGINT, signal.SIG_DFL); os.execv(sys.argv[1], sys.argv[1:])' \
+        "$TREE/scripts/snapshot-gallery.sh" --device all --no-open > "$T/out.log" 2>&1 &
+    pid=$!
+    for i in $(seq 1 100); do [ -s "$T/xcb.pid" ] && break; sleep 0.1; done
+    kill -"$sig" "$pid"
+    for i in $(seq 1 40); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
+    expect "$name" "ended within 4 s of the signal" bash -c '! kill -0 "$0" 2>/dev/null' "$pid"
+    kill -KILL "$pid" 2>/dev/null; [ -s "$T/xcb.pid" ] && kill -KILL "$(cat "$T/xcb.pid")" 2>/dev/null
+    wait "$pid"; local status=$?
+    unset STUB_BUILD_BLOCK_NTH STUB_TEST_BLOCK_DEVICE
+    expect "$name" "exits $want" [ "$status" = "$want" ]
+    expect "$name" "the second pass's lease was given back and no third was taken" lease_order_is "acquire:iphone release acquire:ipad release"
+    expect "$name" "no full check" bash -c '! grep -q "^CHECK OK \[en\]: " "$0"' "$T/out.log"
+    expect "$name" "the lock is free" lock_free
+    expect "$name" "the holder line is empty" lock_file_empty
+    no_simctl_lifecycle "$name"
+}
+pool_all_signalled_term_test() { pool_all_signalled TERM test; }
+pool_all_signalled_int_build() { pool_all_signalled INT build; }
+
+pool_all_holder_line() {   # the lock file names the run that holds the lock, the same line during every pass
+    pool_setup
+    gallery --device all --no-open; local status=$?
+    expect pool_all_holder_line "exits zero" [ "$status" = 0 ]
+    expect pool_all_holder_line "seen during the passes" [ -s "$T/lock.lines" ]
+    expect pool_all_holder_line "a line was there at every xcodebuild call of the three passes (a build and a test each)" bash -c '[ "$(wc -l < "$0" | tr -d " ")" -ge 6 ]' "$T/lock.lines"
+    expect pool_all_holder_line "one line, the same in all three passes" bash -c '[ "$(sort -u "$0" | wc -l | tr -d " ")" = 1 ]' "$T/lock.lines"
+    expect pool_all_holder_line "it names the run" grep -Eq "^pid [0-9]+ · $TREE · since " "$T/lock.lines"
+    expect pool_all_holder_line "emptied at the end" lock_file_empty
+}
+
+pool_all_given_udid() {
+    pool_setup
+    SIMULATOR_UDID="$OTHER" gallery --device all --no-open; local status=$?
+    expect pool_all_given_udid "exits 2" [ "$status" = 2 ]
+    expect pool_all_given_udid "nothing leased" not_called "simpool acquire"
+    expect pool_all_given_udid "nothing built" not_called xcodebuild
+}
+
+pool_all_shutdown() {
+    pool_setup
+    gallery --device all --shutdown; local status=$?
+    expect pool_all_shutdown "exits 2" [ "$status" = 2 ]
+    expect pool_all_shutdown "nothing leased" not_called "simpool acquire"
+    no_simctl_lifecycle pool_all_shutdown
+}
+
+all_fallback() {   # without the pool each pass boots and shuts down its own simulator, one at a time
+    setup Shutdown
+    python3 - "$STUB_STATE" <<'PY'
+import json, sys
+devices = [{"name": n, "udid": u, "state": "Shutdown", "isAvailable": True} for n, u in
+           (("xFractal Agent", "11111111-2222-3333-4444-555555555555"), ("xFractal Agent iPad", "11111111-2222-3333-4444-666666666666"),
+            ("xFractal Agent Duo", "11111111-2222-3333-4444-777777777777"))]
+json.dump({"devices": {"iOS 27.0": devices}}, open(sys.argv[1], "w"))
+PY
+    gallery --device all --no-open; local status=$?
+    expect all_fallback "exits zero" [ "$status" = 0 ]
+    expect all_fallback "boot, shutdown, boot, shutdown, boot, shutdown" bash -c '[ "$(grep -E "^simctl (boot|shutdown) " "$0" | awk "{print \$2}" | tr "\n" " ")" = "boot shutdown boot shutdown boot shutdown " ]' "$STUB_LOG"
+    expect all_fallback "three different simulators" bash -c '[ "$(grep -E "^simctl boot " "$0" | sort -u | wc -l | tr -d " ")" = 3 ]' "$STUB_LOG"
+    expect all_fallback "ended with the full check" grep -q "^CHECK OK \[en\]: " "$T/out.log"
+}
+
 POOL_CASES="pool_run pool_only_fresh pool_only_beside_a_gallery pool_only_check_fails pool_only_artwork pool_only_no_term pool_only_art_work pool_ipad_only pool_opens_the_en_page pool_given_udid pool_ipad pool_duo pool_unknown_device pool_french pool_regions pool_unknown_language pool_language_needs_only pool_keep_booted pool_stale_marker pool_acquire_fails pool_build_fails pool_test_fails pool_check_fails
 pool_signalled_int_acquire pool_signalled_int_build pool_signalled_int_test pool_signalled_term_build pool_signalled_term_test
 pool_signalled_hup_test boundary_missing boundary_network boundary_isolation boundary_malformed boundary_trailing boundary_missing_fallback
-boundary_per_language boundary_twice boundary_twice_per_language lock_held_given_udid other_75_is_1"
+boundary_per_language boundary_twice boundary_twice_per_language lock_held_given_udid other_75_is_1
+pool_artwork_follows_the_output_root pool_all pool_all_only pool_all_pass_fails pool_all_full_check_fails pool_all_signalled_term_test
+pool_all_signalled_int_build pool_all_holder_line pool_all_given_udid pool_all_shutdown all_fallback"
 
 ALL="pending_marker interrupted_retry delayed_identity boot_not_booted fallback_identity identity_source_change
 stale_marker borrowed borrowed_run owned no_create keep_booted owned_run given_udid failed_list_shutdown failed_list_run waits_for_other

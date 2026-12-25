@@ -1,21 +1,29 @@
 #!/bin/bash
 # Renders every GalleryScenarios entry (light + dark) with one run of the xFractalGalleryTests target, imports the PNGs
-# into previews/en/ and checks the gallery (planning/gallery-scenarios-plan.md).
+# into previews/<device>/en/ and checks the gallery (planning/gallery-scenarios-plan.md, planning/issue-24-plan.md). The
+# one page, previews/index.html, shows every device and language.
 #
-#   scripts/snapshot-gallery.sh [--device iphone|ipad|duo] [--only PATTERN] [--lang en] [--keep-booted] [--no-open] [--verbose]
+#   scripts/snapshot-gallery.sh [--device iphone|ipad|duo|all] [--only PATTERN] [--lang en] [--keep-booted] [--no-open] [--verbose]
 #   scripts/snapshot-gallery.sh --shutdown
 #
+# --device iphone  (the default) render on the iPhone 17 Pro into previews/iphone/en/ (the artwork, device-independent, comes
+#                  with iPhone runs into previews/artwork/)
 # --device ipad    render on the pool's iPad (iPad Pro 13-inch (M5), the App Store's 13" screenshots) into previews/ipad/en/
-#                  instead of the iPhone 17 Pro into previews/en/ (the artwork, device-independent, comes with iPhone runs)
 # --device duo     render on the pool's iPhone Duo (iOS 27.1, spec duo) into previews/duo/en/. The simulator must be folded: the
 #                  test fails before rendering unless the screen is the 466 x 678 pt outer display and compact. The inner
 #                  display's scenarios are fixed-size windows with the regular trait, on every pass
+# --device all     the full gallery: the three devices one after the other (each is a one-device run of this script, which
+#                  leases, builds, tests, imports, checks its pass and gives its simulator back before the next starts),
+#                  then the full check of previews/ (`CHECK OK [en]: <n> cards on iphone, ipad and duo`; with --only no full
+#                  check) and the page. About three times as long as one device. Not with SIMULATOR_UDID or --shutdown
+#                  (one simulator is not three: name the device), and --keep-booted is not passed on.
 # --only PATTERN   comma-separated substrings of scenario names or slugs; renders just those and ends with the partial
-#                  check of those scenarios alone (`CHECK OK [en] (partial): <n> cards`), so it passes in a fresh worktree
-#                  with no earlier gallery. A full run ends with the full check (every scenario).
+#                  check of those scenarios alone (`CHECK OK [en] (partial): <n> cards on <device>`), so it passes in a fresh
+#                  worktree with no earlier gallery. A one-device run with no --only ends with that device's pass, the same
+#                  partial line; the full check is `--device all`.
 #                  A full run (or one whose PATTERN names "artwork") also renders GalleryFixtures.artwork, the App
 #                  Store creative-asset backgrounds, into previews/artwork/ at full size.
-# --lang en,fr     the languages to render, each one more test run (en, fr, de, it, es, pt-BR, ja, tr, ar, he): each language into its own folder (previews/en/, previews/fr/;
+# --lang en,fr     the languages to render, each one more test run (en, fr, de, it, es, pt-BR, ja, tr, ar, he): each language into its own folder (previews/iphone/en/, previews/iphone/fr/;
 #                  previews/ipad/en/, previews/ipad/fr/ on the iPad). A language other than English needs --only (the store
 #                  captures or a review set): without it the script exits 2
 # --keep-booted    fallback only: leave the simulator running for the next run (shut it down later with --shutdown)
@@ -68,8 +76,8 @@ DEVICE=iphone; ONLY=""; LANGS=(en); KEEP_BOOTED=0; OPEN_PAGE=1; SHUTDOWN_ONLY=0;
 while [ $# -gt 0 ]; do
     case "$1" in
         --device)
-            DEVICE="${2:?--device needs iphone, ipad or duo}"
-            case "$DEVICE" in iphone|ipad|duo) ;; *) echo "--device is iphone, ipad or duo (got '$DEVICE')" >&2; exit 2 ;; esac
+            DEVICE="${2:?--device needs iphone, ipad, duo or all}"
+            case "$DEVICE" in iphone|ipad|duo|all) ;; *) echo "--device is iphone, ipad, duo or all (got '$DEVICE')" >&2; exit 2 ;; esac
             shift 2 ;;
         --only) ONLY="${2:?--only needs a pattern}"; shift 2 ;;
         --lang)
@@ -90,6 +98,12 @@ done
 # pattern with no term renders every scenario, so it is a full run.
 ONLY="$(python3 -c 'import sys; print(",".join(t.strip().lower() for t in sys.argv[1].split(",") if t.strip()))' "$ONLY")"
 
+# One simulator is not three: the whole gallery names no simulator and has nothing to shut down.
+if [ "$DEVICE" = all ]; then
+    [ -z "${SIMULATOR_UDID:-}" ] || { echo "--device all leases three simulators: name one device with SIMULATOR_UDID" >&2; exit 2; }
+    [ "$SHUTDOWN_ONLY" = 0 ] || { echo "--shutdown goes with one device, not --device all" >&2; exit 2; }
+fi
+
 # The gallery is English only: another language renders the App Store captures or a review set, always with --only.
 if [ -z "$ONLY" ]; then
     for l in "${LANGS[@]}"; do
@@ -100,26 +114,21 @@ if [ -z "$ONLY" ]; then
     done
 fi
 
-# The iPad renders into its own gallery (previews/ipad/) and, without the pool, its own simulator.
+# The iPad renders into previews/ipad/ and, without the pool, its own simulator. The device reaches the page script
+# through --platform, never through PREVIEW_GALLERY_OUT, which is always the top of previews/.
 if [ "$DEVICE" = ipad ]; then
     DEVICE_TYPE="com.apple.CoreSimulator.SimDeviceType.iPad-Pro-13-inch-M5-12GB"
     SIM_NAME="${XFRACTAL_SNAPSHOT_SIM:-xFractal Agent iPad}"
     MARKER="${TMPDIR:-/tmp}/xfractal-snapshot-gallery-ipad.booted"
-    GALLERY="${PREVIEW_GALLERY_OUT:-$ROOT/previews}"
-    case "$GALLERY" in */ipad) ;; *) GALLERY="$GALLERY/ipad" ;; esac   # the locked re-run parses the options again
-    export PREVIEW_GALLERY_OUT="$GALLERY"
 fi
 
-# The Duo renders into its own gallery (previews/duo/) and, without the pool, its own simulator (iOS 27.1 is the only
-# runtime that has the device).
+# The Duo renders into previews/duo/ and, without the pool, its own simulator (iOS 27.1 is the only runtime that has
+# the device).
 if [ "$DEVICE" = duo ]; then
     DEVICE_TYPE="com.apple.CoreSimulator.SimDeviceType.iPhone-Duo"
     RUNTIME="com.apple.CoreSimulator.SimRuntime.iOS-27-1"
     SIM_NAME="${XFRACTAL_SNAPSHOT_SIM:-xFractal Agent Duo}"
     MARKER="${TMPDIR:-/tmp}/xfractal-snapshot-gallery-duo.booted"
-    GALLERY="${PREVIEW_GALLERY_OUT:-$ROOT/previews}"
-    case "$GALLERY" in */duo) ;; *) GALLERY="$GALLERY/duo" ;; esac   # the locked re-run parses the options again
-    export PREVIEW_GALLERY_OUT="$GALLERY"
 fi
 
 # The Mac stays awake until this process ends (a run during which it slept took three times as long). `caffeinate`
@@ -157,12 +166,67 @@ fi
 # process's start time as `LC_ALL=C ps -o lstart=` prints it (whitespace normalised): a waiter quotes the line only
 # while the pid is alive with that same start time, so a reused pid is never named. /bin/ps, not the PATH's: the lock
 # has nothing to do with the simulator identity the lifecycle tests stub.
-forget_holder() { case "$XFRACTAL_GALLERY_LOCKED" in /*) : > "$XFRACTAL_GALLERY_LOCKED" 2>/dev/null || true ;; esac; }
+# A pass of --device all (XFRACTAL_GALLERY_PASS, set by the run that started it) neither writes nor empties the line: it stays
+# the parent's for the whole run.
+forget_holder() {
+    [ -z "${XFRACTAL_GALLERY_PASS:-}" ] || return 0
+    case "$XFRACTAL_GALLERY_LOCKED" in /*) : > "$XFRACTAL_GALLERY_LOCKED" 2>/dev/null || true ;; esac
+}
 case "$XFRACTAL_GALLERY_LOCKED" in
-    /*) printf 'pid %s · %s · since %s\n' "$$" "$ROOT" "$(LC_ALL=C /bin/ps -o lstart= -p $$ | tr -s ' \t' ' ' | sed 's/^ //; s/ $//')" \
+    /*) [ -n "${XFRACTAL_GALLERY_PASS:-}" ] || printf 'pid %s · %s · since %s\n' "$$" "$ROOT" "$(LC_ALL=C /bin/ps -o lstart= -p $$ | tr -s ' \t' ' ' | sed 's/^ //; s/ $//')" \
             > "$XFRACTAL_GALLERY_LOCKED" || true ;;
 esac
 trap forget_holder EXIT
+
+# --device all: this run holds the lock and the holder line for the whole gallery and leases nothing; each device is a
+# child run of this script (a one-device run, with its own lease, build, test, import and pass check, its simulator given
+# back before the next pass starts). The first pass that fails ends the run with its status. With no --only the full
+# check of previews/ follows the last import. On INT, TERM or HUP the running pass gets TERM and is waited for (its own
+# cleanup gives its lease back and bounds itself; it is never killed outright); a repeated signal within 2 s of the
+# first is a copy of it, a later one ends the wait (as cleanup_signal does).
+if [ "$DEVICE" = all ]; then
+    PASS_PID=""
+    ALL_T0=""
+    all_signal() {   # $1 = the exit status of the signal
+        if [ -n "$ALL_T0" ]; then
+            if [ $((SECONDS - ALL_T0)) -ge 2 ]; then
+                echo "snapshot-gallery: stopped by a second signal (simpool status shows any lease left)" >&2
+                forget_holder
+                exit "$1"
+            fi
+            return 0
+        fi
+        ALL_T0=$SECONDS
+        # A signal between starting a pass and recording its pid still reaches it (the job table knows it).
+        [ -n "$PASS_PID" ] || PASS_PID="$(jobs -p | tail -1)"
+        [ -z "$PASS_PID" ] || kill -TERM "$PASS_PID" 2>/dev/null || true
+        while [ -n "$PASS_PID" ] && kill -0 "$PASS_PID" 2>/dev/null; do wait "$PASS_PID" 2>/dev/null || true; done
+        forget_holder
+        exit "$1"
+    }
+    trap 'all_signal 130' INT
+    trap 'all_signal 143' TERM
+    trap 'all_signal 129' HUP
+    PASS_ARGS=(--no-open)
+    [ -z "$ONLY" ] || PASS_ARGS+=(--only "$ONLY")
+    PASS_ARGS+=(--lang "$(IFS=,; echo "${LANGS[*]}")")
+    [ "$VERBOSE" = 0 ] || PASS_ARGS+=(--verbose)
+    for pass_device in iphone ipad duo; do
+        echo "== $pass_device =="
+        pass_rc=0
+        XFRACTAL_GALLERY_PASS=1 "$ROOT/scripts/snapshot-gallery.sh" --device "$pass_device" "${PASS_ARGS[@]}" &
+        PASS_PID=$!
+        wait "$PASS_PID" || pass_rc=$?
+        while kill -0 "$PASS_PID" 2>/dev/null; do wait "$PASS_PID" || pass_rc=$?; done   # a trapped signal ends the first wait
+        PASS_PID=""
+        [ "$pass_rc" = 0 ] || exit "$pass_rc"
+    done
+    if [ -z "$ONLY" ]; then
+        python3 "$ROOT/scripts/preview-gallery.py" --check
+    fi
+    [ "$OPEN_PAGE" = 0 ] || open "${PREVIEW_GALLERY_OUT:-$ROOT/previews}/index.html"
+    exit 0
+fi
 
 # The machine-wide simulator pool and build lock, when installed.
 POOL=0
@@ -453,7 +517,7 @@ run_xcodebuild "$WORK/build.log" build build-for-testing -project xFractal.xcode
 T_BUILD1=$(now)
 
 ARTWORK_DIR=""
-[ "$DEVICE" = iphone ] && case ",$ONLY," in ,,|*artwork*) ARTWORK_DIR="$ROOT/previews/artwork" ;; esac
+[ "$DEVICE" = iphone ] && case ",$ONLY," in ,,|*artwork*) ARTWORK_DIR="${PREVIEW_GALLERY_OUT:-$ROOT/previews}/artwork" ;; esac
 
 region() { case "$1" in en) echo US ;; ja) echo JP ;; he) echo IL ;; ar) echo SA ;; *-*) echo "${1#*-}" ;; *) echo "$1" | tr a-z A-Z ;; esac; }   # fr -> FR, ja -> JP, he -> IL, ar -> SA, pt-BR -> BR
 
@@ -491,10 +555,11 @@ for lang in "${LANGS[@]}"; do
     ARTWORK_DIR=""    # the artwork has no text: one language renders it
     [ "$VERBOSE" = 1 ] && { grep -E '^gallery: [a-z0-9-]+ (light|dark) ' "$WORK/test-$lang.log" | sed "s/^/[$lang] /" || true; }
     echo "[$lang] $(grep -cE '^gallery: [a-z0-9-]+ (light|dark) ready' "$WORK/test-$lang.log" || true) per-render timing line(s)"
-    lang_flag=(--lang "$lang")
+    lang_flag=(--platform "$DEVICE" --lang "$lang")
     python3 scripts/preview-gallery.py --import "$WORK/png-$lang" ${ONLY:+--partial} "${lang_flag[@]}"
-    # A full run ends with the full check (every scenario); an --only run with the partial check of its own scenarios,
-    # which passes in a fresh worktree with no earlier gallery. An --only run of the artwork alone renders no card.
+    # A run of one device with no --only ends with that device's pass (every scenario of this folder, the partial line);
+    # the full check of previews/ is `--device all`. An --only run ends with the partial check of its own scenarios, which
+    # passes in a fresh worktree with no earlier gallery. An --only run of the artwork alone renders no card.
     if [ -z "$ONLY" ]; then
         python3 scripts/preview-gallery.py --check "${lang_flag[@]}"
     elif [ -z "$(printf '%s' "$ONLY" | tr ',' '\n' | grep -vx artwork || true)" ]; then
@@ -504,11 +569,8 @@ for lang in "${LANGS[@]}"; do
     fi
     echo "timings [$lang]: test $(elapsed "$T_TEST0" "$T_TEST1")"
     [ "$DEVICE" = duo ] && { grep -E "^gallery: duo screen " "$WORK/test-$lang.log" | sed "s/^/[$lang] /" || true; }
-    if [ -z "$FIRST_PAGE" ]; then
-        GALLERY="${PREVIEW_GALLERY_OUT:-$ROOT/previews}"
-        FIRST_PAGE="$GALLERY/$lang/index.html"
-    fi
 done
+FIRST_PAGE="${PREVIEW_GALLERY_OUT:-$ROOT/previews}/index.html"
 
 echo "timings: boot $(elapsed "$T_BOOT0" "$T_BOOT1"), build $(elapsed "$T_BUILD0" "$T_BUILD1"), total $(elapsed "$T0" "$(now)")"
 [ "$OPEN_PAGE" = 1 ] && open "$FIRST_PAGE"

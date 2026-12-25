@@ -11,6 +11,8 @@ WITHOUT_RENDER_SCALE (do_check(check_render_scale=False), a harness no real run 
 import html
 import json
 import os
+import re
+import shutil
 import struct
 import subprocess
 import sys
@@ -123,8 +125,12 @@ class GalleryTestCase(unittest.TestCase):
 
     @property
     def en(self):
-        """English is a folder like any other language: previews/en/."""
-        return self.out / "en"
+        """The iPhone's English gallery: previews/iphone/en/."""
+        return self.out / "iphone" / "en"
+
+    @property
+    def page(self):
+        return self.out / "index.html"
 
     def small(self, light=(240, 240, 240), dark=(20, 20, 20)):
         """A light and a dark image that drew something (a band of stripes: a blank render fails the check)."""
@@ -155,7 +161,11 @@ class GalleryTestCase(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
 
     def check(self, *args):
-        return self.run_script("--check", *args)
+        """The partial check of the iPhone's gallery (a device's pass), unless the test names a platform or asks for the full one."""
+        return self.run_script("--check", *(args if "--platform" in args else (*args, "--platform", "iphone")))
+
+    def full_check(self):
+        return self.run_script("--check")
 
     def one(self, kinds, regions, images, slug="screen", measure=False, flags=None):
         """Imports one scenario with real pixels and checks it."""
@@ -221,16 +231,26 @@ class CoverageTests(GalleryTestCase):
         data = json.loads(text)
         self.assertEqual((data["covered"], data["executable"]), (30, 40))
         self.assertEqual([f["path"] for f in data["files"]], ["xFractal/Poor.swift", "Other.swift", "xFractal/Well.swift"])
-        page = (self.en / "index.html").read_text()
+        page = self.page.read_text()
         self.assertIn("App coverage", page)
         self.assertIn("75.0%", page)
         for content in (text, page):
             self.assertNotIn(str(ROOT), content)
             self.assertNotIn("/private/elsewhere", content)
 
+    def test_coverage_is_the_iphone_english_file_only(self):
+        self.stub_xcrun(self.report())
+        for args in (("--platform", "ipad"), ("--lang", "fr")):
+            done = self.run_script("--coverage", str(self.root / "app.xcresult"), *args)
+            self.assertEqual(done.returncode, 2, done.stdout + done.stderr)
+        self.assertEqual(list(self.out.rglob("coverage.json")) if self.out.exists() else [], [])
+        done = self.run_script("--coverage", str(self.root / "app.xcresult"), "--platform", "iphone", "--lang", "en")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertTrue((self.out / "iphone" / "en" / "coverage.json").is_file())
+
     def test_page_without_coverage_has_no_section(self):
         self.imported()
-        self.assertNotIn("App coverage", (self.en / "index.html").read_text())
+        self.assertNotIn("App coverage", self.page.read_text())
 
     def test_bad_bundle_writes_nothing(self):
         for payload, code in ((self.report(), 1), ({"targets": [{"name": "Other.app", "files": []}]}, 0), (None, 0)):
@@ -246,7 +266,7 @@ class CoverageTests(GalleryTestCase):
         self.assertEqual(self.run_script("--coverage", str(self.root / "app.xcresult")).returncode, 0)
         self.imported()
         self.assertTrue((self.en / "coverage.json").exists())
-        self.assertIn("App coverage", (self.en / "index.html").read_text())
+        self.assertIn("App coverage", self.page.read_text())
 
 
 class CheckTests(GalleryTestCase):
@@ -254,20 +274,20 @@ class CheckTests(GalleryTestCase):
         self.imported()
         done = self.check()
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-        self.assertIn("CHECK OK [en]: 3 cards", done.stdout)
-        page = (self.en / "index.html").read_text(encoding="utf-8")
+        self.assertIn("CHECK OK [en] (partial): 3 cards on iphone", done.stdout)
+        page = self.page.read_text(encoding="utf-8")
         for e in MANIFEST:
             self.assertIn(f"<figcaption>{html.escape(e['name'])}</figcaption>", page)
         self.assertIn("Alpha &lt;b&gt; &amp; &quot;q&quot;", page)
         self.assertNotIn("<b>", page.split("<body>")[1].split("<script>")[0])
-        self.assertEqual(page.count("<h2>"), 2)
-        self.assertLess(page.index("<h2>Second group</h2>"), page.index("<h2>First group</h2>"))
-        self.assertLess(page.index('id="zeta-screen"'), page.index('id="mid-screen"'))
-        self.assertLess(page.index('id="zeta-screen"'), page.index('id="alpha-b-q"'))
+        self.assertEqual(page.count("<h3>"), 2)
+        self.assertLess(page.index("<h3>Second group</h3>"), page.index("<h3>First group</h3>"))
+        self.assertLess(page.index('id="iphone-en-zeta-screen"'), page.index('id="iphone-en-mid-screen"'))
+        self.assertLess(page.index('id="iphone-en-zeta-screen"'), page.index('id="iphone-en-alpha-b-q"'))
         for e in MANIFEST:
-            figure = page.split(f'<figure id="{e["slug"]}"')[1].split("</figure>")[0]
-            self.assertIn(f'href="{e["slug"]}.png"', figure)
-            self.assertIn(f'href="{e["slug"]}.dark.png"', figure)
+            figure = page.split(f'<figure id="iphone-en-{e["slug"]}"')[1].split("</figure>")[0]
+            self.assertIn(f'href="iphone/en/{e["slug"]}.png"', figure)
+            self.assertIn(f'href="iphone/en/{e["slug"]}.dark.png"', figure)
 
     def test_duplicate_slug(self):
         self.imported(manifest=MANIFEST + [plain("Zeta again", "Second group", "zeta-screen")])
@@ -305,17 +325,17 @@ class CheckTests(GalleryTestCase):
 
     def test_check_rebuilds_page(self):
         self.imported()
-        (self.en / "index.html").unlink()
+        self.page.unlink()
         self.assertEqual(self.check().returncode, 0)
-        self.assertTrue((self.en / "index.html").exists())
+        self.assertTrue(self.page.exists())
 
     def test_page_and_manifest_have_no_absolute_paths(self):
         self.imported()
         self.check()
-        for name in ("index.html", "manifest.json"):
-            text = (self.en / name).read_text(encoding="utf-8")
-            self.assertNotIn("/Users/", text, name)
-            self.assertNotIn(str(self.root), text, name)
+        for path in (self.page, self.en / "manifest.json", self.en / "scenarios.json"):
+            text = path.read_text(encoding="utf-8")
+            self.assertNotIn("/Users/", text, path.name)
+            self.assertNotIn(str(self.root), text, path.name)
 
 
 class ImportTests(GalleryTestCase):
@@ -363,7 +383,7 @@ class ImportTests(GalleryTestCase):
         done = self.run_script("--import", str(self.source(manifest=manifest, only={"two"}, images={"two": (light, dark)})),
                                "--partial", "--lang", "ja")
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-        self.assertEqual([e["slug"] for e in json.loads((self.out / "ja" / "manifest.json").read_text())], ["two"])
+        self.assertEqual([e["slug"] for e in json.loads((self.out / "iphone" / "ja" / "manifest.json").read_text())], ["two"])
         self.assertEqual(self.check("--lang", "ja").returncode, 0)
 
     def test_partial_import_follows_the_scenario_list(self):
@@ -377,9 +397,9 @@ class ImportTests(GalleryTestCase):
         done = self.run_script("--import", str(self.source(manifest=today, only={"two"}, images={"two": (light, dark)}, name="p")),
                                "--partial", "--lang", "ja")
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-        self.assertEqual([e["slug"] for e in json.loads((self.out / "ja" / "manifest.json").read_text())], ["two"],
+        self.assertEqual([e["slug"] for e in json.loads((self.out / "iphone" / "ja" / "manifest.json").read_text())], ["two"],
                          "a removed scenario leaves the manifest, an unrendered new one does not enter it")
-        self.assertEqual(sorted(p.name for p in (self.out / "ja").glob("*.png")), ["two.dark.png", "two.png"],
+        self.assertEqual(sorted(p.name for p in (self.out / "iphone" / "ja").glob("*.png")), ["two.dark.png", "two.png"],
                          "the removed scenario's images go with it")
         check = self.check("--lang", "ja")
         self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
@@ -400,58 +420,175 @@ class ImportTests(GalleryTestCase):
 
     def test_full_import_replaces_own_language_only(self):
         self.imported("--lang", "fr")
-        french = {p.name: p.read_bytes() for p in (self.out / "fr").glob("*")}
+        french = {p.name: p.read_bytes() for p in (self.out / "iphone" / "fr").glob("*")}
         (self.out / "artwork").mkdir()
         (self.out / "artwork" / "bg.png").write_bytes(self.small()[0])
         self.en.mkdir(parents=True, exist_ok=True)
         (self.en / "stale-en.png").write_bytes(self.small()[0])
         self.imported(name="src-en")
         self.assertFalse((self.en / "stale-en.png").exists())
-        self.assertEqual({p.name: p.read_bytes() for p in (self.out / "fr").glob("*")}, french)
+        self.assertEqual({p.name: p.read_bytes() for p in (self.out / "iphone" / "fr").glob("*")}, french)
         self.assertTrue((self.out / "artwork" / "bg.png").is_file())
         self.assertEqual(self.check("--lang", "fr").returncode, 0)
         self.assertEqual(self.check().returncode, 0)
+
+    def test_every_import_writes_the_scenario_list(self):
+        regions = {"light": [region("fractal", FRACTAL)], "dark": [region("fractal", FRACTAL)]}
+        light, dark = board()
+        three = [entry(n, "G", n, ["fractal"], regions) for n in ("one", "two", "three")]
+        self.imported(manifest=three, images={n: (light, dark) for n in ("one", "two", "three")}, name="full")
+        self.assertEqual(json.loads((self.en / "scenarios.json").read_text()), ["one", "two", "three"])
+        # A first partial import of the other device and language: one scenario rendered of three.
+        done = self.run_script("--import", str(self.source(manifest=three, only={"two"}, images={"two": (light, dark)}, name="part")),
+                               "--partial", "--platform", "ipad")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        folder = self.out / "ipad" / "en"
+        self.assertEqual(json.loads((folder / "scenarios.json").read_text()), ["one", "two", "three"])
+        self.assertEqual([e["slug"] for e in json.loads((folder / "manifest.json").read_text())], ["two"])
 
     def test_languages_coexist(self):
         self.imported()
         french = [plain("Écran un", "Premier", "ecran-un"), plain("Écran deux", "Premier", "ecran-deux")]
         self.imported("--lang", "fr", manifest=french, name="src-fr")
         en, fr = self.check(), self.check("--lang", "fr")
-        self.assertIn("CHECK OK [en]: 3 cards", en.stdout)
-        self.assertIn("CHECK OK [fr]: 2 cards", fr.stdout)
-        self.assertIn("Écran un", (self.out / "fr" / "index.html").read_text(encoding="utf-8"))
-        self.assertNotIn("Écran un", (self.en / "index.html").read_text(encoding="utf-8"))
+        self.assertIn("CHECK OK [en] (partial): 3 cards on iphone", en.stdout)
+        self.assertIn("CHECK OK [fr] (partial): 2 cards on iphone", fr.stdout)
+        self.assertIn("ecran-un", (self.out / "iphone" / "fr" / "manifest.json").read_text(encoding="utf-8"))
+        self.assertNotIn("ecran-un", (self.en / "manifest.json").read_text(encoding="utf-8"))
+        page = self.page.read_text(encoding="utf-8")
+        self.assertIn("Écran un", page)
+        self.assertEqual(page.count('id="iphone-fr-ecran-un"'), 1)
 
 
-class EnglishFolderTests(GalleryTestCase):
-    def test_output_dir_of_english_is_en(self):
+class LayoutTests(GalleryTestCase):
+    def test_import_lands_in_the_device_and_language_folder(self):
         self.imported()
+        self.imported("--platform", "ipad", "--lang", "fr", name="src-fr")
         self.assertTrue((self.en / "manifest.json").is_file())
-        self.assertEqual(sorted(p.name for p in self.out.iterdir()), ["en"], "nothing at the root of previews/")
-
-    def test_import_lands_in_en_and_the_page_is_en_index(self):
-        self.imported()
-        self.assertTrue((self.en / "index.html").is_file())
+        self.assertTrue((self.out / "ipad" / "fr" / "manifest.json").is_file())
         self.assertTrue((self.en / "mid-screen.png").is_file())
-        self.assertFalse((self.out / "index.html").exists())
+        self.assertEqual(sorted(p.name for p in self.out.iterdir()), ["index.html", "ipad", "iphone"], "the only file at the top is the page")
+        self.assertEqual([p for p in self.out.rglob("index.html")], [self.page], "no page below the top")
 
-    def test_english_import_removes_the_old_root_layout(self):
-        self.imported("--lang", "fr")
+    def test_platform_comes_from_the_option_not_the_output_path(self):
+        self.env["PREVIEW_GALLERY_OUT"] = str(self.out / "ipad")
+        self.imported()
+        self.assertTrue((self.out / "ipad" / "iphone" / "en" / "manifest.json").is_file())
+        self.assertFalse((self.out / "ipad" / "en").exists())
+
+    def test_import_writes_the_scenario_list_beside_the_manifest(self):
+        self.imported()
+        self.assertEqual(json.loads((self.en / "scenarios.json").read_text()), [e["slug"] for e in MANIFEST])
+
+
+class MigrationTests(GalleryTestCase):
+    def legacy(self, lang, manifest=MANIFEST, page=True, name=None):
+        """A flat language folder of the old layout: previews/<lang>/ with its images, manifest, coverage, calibration, page."""
+        shutil.copytree(self.source(manifest=manifest, name=name or f"legacy-{lang}"), self.out / lang)
+        (self.out / lang / "coverage.json").write_text('{"covered": 1, "executable": 2, "files": []}')
+        (self.out / lang / "calibration.json").write_text("{}")
+        if page:
+            (self.out / lang / "index.html").write_text("old page")
+
+    def test_flat_language_folders_move_under_iphone(self):
+        self.legacy("en")
+        self.legacy("fr")
+        done = self.check()
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("migrated the flat gallery: ", done.stdout)
+        for lang in ("en", "fr"):
+            self.assertFalse((self.out / lang).exists(), lang)
+            folder = self.out / "iphone" / lang
+            self.assertEqual(sorted(p.name for p in folder.iterdir()), sorted(
+                ["manifest.json", "coverage.json", "calibration.json"] + [f"{e['slug']}{s}.png" for e in MANIFEST for s in ("", ".dark")]))
+        self.assertEqual(self.check("--lang", "fr").returncode, 0)
+
+    def test_migration_resumes(self):
+        self.legacy("en")
+        moved = self.out / "iphone" / "en"
+        moved.mkdir(parents=True)
+        for name in ("zeta-screen.png", "zeta-screen.dark.png", "manifest.json"):
+            os.replace(self.out / "en" / name, moved / name)
+        first = self.check()
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        self.assertIn("migrated the flat gallery: ", first.stdout)
+        self.assertFalse((self.out / "en").exists())
+        self.assertEqual(len(list(moved.glob("*.png"))), 6)
+        self.assertNotIn("migrated", self.check().stdout, "a second run has nothing to move")
+
+    def test_a_flat_file_replaces_the_one_already_moved(self):
+        self.legacy("en")
+        moved = self.out / "iphone" / "en"
+        moved.mkdir(parents=True)
+        (moved / "coverage.json").write_text('{"covered": 1, "executable": 2, "files": []}')
+        (self.out / "en" / "coverage.json").write_text('{"covered": 2, "executable": 2, "files": []}')
+        self.assertEqual(self.check().returncode, 0)
+        self.assertEqual((moved / "coverage.json").read_text(), '{"covered": 2, "executable": 2, "files": []}')
+
+    def test_a_flat_manifest_drops_the_recorded_scenario_list(self):
+        self.imported()
+        self.assertTrue((self.en / "scenarios.json").is_file())
+        # An older copy of the script ran again and wrote a flat gallery of one scenario.
+        self.legacy("en", manifest=[MANIFEST[0]])
+        self.assertEqual(self.run_script("--page").returncode, 0)
+        self.assertFalse((self.en / "scenarios.json").exists())
+        self.assertEqual([e["slug"] for e in json.loads((self.en / "manifest.json").read_text())], ["zeta-screen"])
+        done = self.full_check()
+        self.assertIn("iphone/en: imported before the layout change", done.stdout)
+
+    def test_device_folders_lose_their_pages_and_keep_their_files(self):
+        self.imported("--platform", "ipad")
+        before = {p.name: p.read_bytes() for p in (self.out / "ipad" / "en").iterdir()}
+        (self.out / "ipad" / "en" / "index.html").write_text("old page")
+        (self.out / "mac" / "en").mkdir(parents=True)
+        (self.out / "mac" / "en" / "x.png").write_bytes(self.small()[0])
         (self.out / "artwork").mkdir()
         (self.out / "artwork" / "bg.png").write_bytes(self.small()[0])
+        self.assertEqual(self.run_script("--page").returncode, 0)
+        self.assertFalse((self.out / "ipad" / "en" / "index.html").exists())
+        self.assertEqual({p.name: p.read_bytes() for p in (self.out / "ipad" / "en").iterdir()}, before)
+        self.assertTrue((self.out / "mac" / "en" / "x.png").is_file())
+        self.assertTrue((self.out / "artwork" / "bg.png").is_file())
+
+    def test_a_png_at_the_top_is_kept_and_reported(self):
+        self.imported("--lang", "fr")
         (self.out / "board-julia.png").write_bytes(self.small()[0])
-        (self.out / "index.html").write_text("old")
         (self.out / "manifest.json").write_text("[]")
         self.imported(name="src-en")
-        for name in ("board-julia.png", "index.html", "manifest.json"):
-            self.assertFalse((self.out / name).exists(), name)
-        self.assertTrue((self.out / "artwork" / "bg.png").is_file())
-        self.assertTrue((self.out / "fr" / "manifest.json").is_file())
+        self.assertFalse((self.out / "manifest.json").exists())
+        self.assertIn("<title>", self.page.read_text(encoding="utf-8"))
+        self.assertTrue((self.out / "board-julia.png").is_file())
+        self.assertTrue((self.out / "iphone" / "fr" / "manifest.json").is_file())
+        done = self.full_check()
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("stray image (no gallery): board-julia.png", done.stdout)
 
-    def test_check_reads_en(self):
-        self.imported()
-        (self.en / "mid-screen.dark.png").unlink()
-        self.assertIn("missing: mid-screen.dark.png", self.check().stdout)
+    def test_a_migrated_gallery_fails_the_full_check_until_rendered_again(self):
+        one = [plain("Zeta screen", "Second group", "zeta-screen")]
+        self.legacy("en", manifest=one)
+        for device in ("ipad", "duo"):
+            shutil.copytree(self.source(manifest=one, name=f"legacy-{device}"), self.out / device / "en")
+        done = self.full_check()
+        self.assertEqual(done.returncode, 1, done.stdout)
+        for device in ("iphone", "ipad", "duo"):
+            self.assertIn(f"{device}/en: imported before the layout change", done.stdout)
+        self.assertEqual(self.check("--only", "zeta").returncode, 0, "the partial check of that scenario still passes")
+
+    def test_every_command_migrates(self):
+        for args in (("--check", "--platform", "iphone"), ("--page",), ("--coverage-views", "--page")):
+            shutil.rmtree(self.out, ignore_errors=True)
+            self.legacy("en", name="again")
+            done = self.run_script(*args)
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+            self.assertTrue((self.en / "manifest.json").is_file(), args)
+            self.assertFalse((self.out / "en").exists(), args)
+
+    def test_coverage_migrates(self):
+        CoverageTests.stub_xcrun(self, CoverageTests.report(self))
+        self.legacy("en")
+        self.assertEqual(self.run_script("--coverage", str(self.root / "app.xcresult")).returncode, 0)
+        self.assertTrue((self.en / "manifest.json").is_file())
+        self.assertFalse((self.out / "en").exists())
 
 
 class ImageValidityTests(GalleryTestCase):
@@ -552,10 +689,10 @@ class FlagTests(GalleryTestCase):
         self.imported(manifest=manifest, only={"zeta-screen"})
         done = self.check()
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-        self.assertIn("CHECK OK [en]: 2 cards", done.stdout)
+        self.assertIn("CHECK OK [en] (partial): 2 cards on iphone", done.stdout)
         self.assertIn("(1 skipped, not rendered on this pass)", done.stdout)
-        page = (self.en / "index.html").read_text(encoding="utf-8")
-        figure = page.split('<figure id="folded-pose"')[1].split("</figure>")[0]
+        page = self.page.read_text(encoding="utf-8")
+        figure = page.split('<figure id="iphone-en-folded-pose"')[1].split("</figure>")[0]
         self.assertIn("not rendered on this pass", figure)
         self.assertIn("the folded simulator cannot show this pose", figure)
         self.assertNotIn("folded-pose.png", figure)
@@ -568,7 +705,7 @@ class FlagTests(GalleryTestCase):
         done = self.check()
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         lines = done.stdout.splitlines()
-        ok = next(i for i, line in enumerate(lines) if line.startswith("CHECK OK [en]: 3 cards"))
+        ok = next(i for i, line in enumerate(lines) if line.startswith("CHECK OK [en] (partial): 3 cards on iphone"))
         self.assertEqual(lines[ok + 1:ok + 3], ["folded-pose skipped: the folded simulator cannot show this pose",
                                                 "open-pose skipped: no hinge here"])
 
@@ -609,7 +746,7 @@ class FlagTests(GalleryTestCase):
     def test_full_import_prints_no_counts(self):
         done = self.run_script("--import", str(self.source()))
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-        self.assertTrue(done.stdout.splitlines()[-1].endswith("/previews/en/"), done.stdout)
+        self.assertTrue(done.stdout.splitlines()[-1].endswith("/previews/iphone/en/"), done.stdout)
 
     def test_imagery_waives_the_document_canvas_pair_rule(self):
         same = (Image(46, 100, gray(30)).stripes(0, 0, 46, 8), Image(46, 100, gray(28)).stripes(0, 0, 46, 8))
@@ -1095,7 +1232,7 @@ class PartialCheckTests(GalleryTestCase):
         self.partial_import({"mid-screen"})
         done = self.check("--only", "mid")
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-        self.assertIn("CHECK OK [en] (partial): 1 cards, light and dark complete and correctly rendered", done.stdout)
+        self.assertIn("CHECK OK [en] (partial): 1 cards on iphone, light and dark complete and correctly rendered", done.stdout)
 
     def test_ignores_scenarios_the_pattern_does_not_name(self):
         # An earlier English gallery lacks a new scenario: the full check wants it, the partial check of another one does not.
@@ -1156,36 +1293,208 @@ class PartialCheckTests(GalleryTestCase):
     def test_the_page_still_shows_every_card(self):
         self.imported()
         self.assertEqual(self.check("--only", "mid").returncode, 0)
-        page = (self.en / "index.html").read_text(encoding="utf-8")
+        page = self.page.read_text(encoding="utf-8")
         for e in MANIFEST:
-            self.assertIn(f'id="{e["slug"]}"', page)
+            self.assertIn(f'id="iphone-en-{e["slug"]}"', page)
 
     def test_platform_names_the_device_gallery(self):
-        # The iPad's gallery is previews/ipad/<lang>/ (the Duo's previews/duo/<lang>/); the iPhone's previews/<lang>/.
-        base = self.out
-        self.env["PREVIEW_GALLERY_OUT"] = str(base / "ipad")
-        self.partial_import({"mid-screen"})
-        self.env["PREVIEW_GALLERY_OUT"] = str(base)
+        # The iPad's gallery is previews/ipad/<lang>/ (the Duo's previews/duo/<lang>/), the iPhone's previews/iphone/<lang>/.
+        self.partial_import({"mid-screen"}, MANIFEST, "--platform", "ipad")
         done = self.check("--only", "mid", "--platform", "ipad")
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-        self.assertIn("CHECK OK [en] (partial): 1 cards", done.stdout)
-        # Already pointed at the device's folder (as snapshot-gallery.sh does): not doubled.
-        self.env["PREVIEW_GALLERY_OUT"] = str(base / "ipad")
-        self.assertEqual(self.check("--only", "mid", "--platform", "ipad").returncode, 0)
+        self.assertIn("CHECK OK [en] (partial): 1 cards on ipad", done.stdout)
         # The iPhone's gallery has no such folder.
-        self.env["PREVIEW_GALLERY_OUT"] = str(base)
         self.assertNotEqual(self.check("--only", "mid").returncode, 0)
+
+    def test_a_device_pass_is_a_partial_check(self):
+        self.imported("--platform", "ipad")
+        done = self.run_script("--check", "--platform", "ipad")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("CHECK OK [en] (partial): 3 cards on ipad", done.stdout)
 
     def test_unknown_platform_is_refused(self):
         self.imported()
         done = self.check("--only", "mid", "--platform", "watch")
         self.assertEqual(done.returncode, 2)
 
-    def test_full_check_line_has_no_partial_mark(self):
+    def test_lang_is_refused_with_the_full_check(self):
         self.imported()
-        done = self.check()
-        self.assertIn("CHECK OK [en]: 3 cards", done.stdout)
+        done = self.run_script("--check", "--lang", "fr")
+        self.assertEqual(done.returncode, 2)
+        self.assertIn("--lang", done.stderr)
+
+
+class PageTests(GalleryTestCase):
+    def three_devices(self):
+        for device in ("iphone", "ipad", "duo"):
+            self.imported("--platform", device, name=f"src-{device}")
+
+    def mac_window(self, lang="en", name="mac-hero"):
+        (self.out / "mac" / lang).mkdir(parents=True, exist_ok=True)
+        (self.out / "mac" / lang / f"{name}.png").write_bytes(self.small()[0])
+
+    def test_one_page_shows_every_device_and_language(self):
+        self.three_devices()
+        self.imported("--platform", "iphone", "--lang", "fr", name="src-fr")
+        self.imported("--platform", "ipad", "--lang", "fr", name="src-fr-ipad")
+        self.mac_window()
+        self.assertEqual(self.run_script("--page").returncode, 0)
+        page = self.page.read_text(encoding="utf-8")
+        for device in ("iphone", "ipad", "duo", "mac"):
+            self.assertIn(f'<section id="{device}" class="device">', page)
+        self.assertLess(page.index('id="iphone"'), page.index('id="ipad"'))
+        self.assertLess(page.index('id="duo"'), page.index('id="mac"'))
+        self.assertIn('href="ipad/fr/zeta-screen.png"', page)
+        self.assertTrue((self.out / "ipad" / "fr" / "zeta-screen.png").is_file())
+        self.assertIn('href="mac/en/mac-hero.png"', page)
+        self.assertIn('<select id="lang-picker"><option value="en">English</option><option value="fr">French</option>', page)
+        self.assertIn("Not rendered in French", page.split('<section id="duo"')[1].split('<section id="mac"')[0])
+        ids = re.findall(r'\bid="([^"]+)"', page)
+        self.assertEqual(len(ids), len(set(ids)), "section and figure ids are unique")
+        self.assertNotIn("/Users/", page)
+        self.assertNotIn(str(self.root), page)
+
+    def test_a_group_named_like_a_scenario_keeps_ids_unique(self):
+        self.imported(manifest=[plain("Alpha", "Zeta screen", "zeta-screen")])
+        page = self.page.read_text(encoding="utf-8")
+        ids = re.findall(r'\bid="([^"]+)"', page)
+        self.assertEqual(len(ids), len(set(ids)), ids)
+
+    def test_english_only_gallery_has_no_language_picker(self):
+        self.imported()
+        self.assertEqual(self.run_script("--page").returncode, 0)
+        page = self.page.read_text(encoding="utf-8")
+        self.assertNotIn("<select", page)
+        self.assertNotIn("Not rendered in", page)
+
+    def test_a_device_without_any_gallery_has_no_section(self):
+        self.imported()
+        page = self.page.read_text(encoding="utf-8")
+        self.assertIn('<section id="iphone"', page)
+        self.assertNotIn('<section id="ipad"', page)
+        self.assertNotIn('<section id="mac"', page)
+
+
+class FullCheckTests(GalleryTestCase):
+    def three_devices(self, manifest=MANIFEST):
+        for device in ("iphone", "ipad", "duo"):
+            self.imported("--platform", device, manifest=manifest, name=f"src-{device}")
+
+    def failed(self):
+        done = self.full_check()
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        return done.stdout
+
+    def slides(self, **names):
+        """A scratch slides folder naming the given captures: PREVIEW_GALLERY_SLIDES."""
+        folder = self.root / "slides"
+        folder.mkdir(exist_ok=True)
+        (folder / "screenshots.json").write_text(json.dumps(
+            {"slides": [{"backgroundImage": names.get("background"), "phones": [{"capture": c} for c in names.get("captures", [])]}]}))
+        self.env["PREVIEW_GALLERY_SLIDES"] = str(folder)
+
+    def test_three_devices_pass_in_one_run(self):
+        self.three_devices()
+        done = self.full_check()
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("CHECK OK [en]: 9 cards on iphone, ipad and duo, light and dark complete and correctly rendered", done.stdout)
         self.assertNotIn("(partial)", done.stdout)
+        self.assertNotIn("also checked", done.stdout)
+
+    def test_an_empty_english_gallery_fails(self):
+        for device in ("iphone", "ipad", "duo"):
+            self.imported("--platform", device, manifest=[], name=f"empty-{device}")
+        out = self.failed()
+        for device in ("iphone", "ipad", "duo"):
+            self.assertIn(f"{device}/en: no card (an empty gallery is a missing one", out)
+        # The partial check of a run keeps judging only what it rendered.
+        self.assertEqual(self.run_script("--check", "--platform", "ipad").returncode, 0)
+
+    def test_a_missing_device_fails(self):
+        self.imported("--platform", "iphone", name="a")
+        self.imported("--platform", "ipad", name="b")
+        self.assertIn("duo/en: no gallery (scripts/snapshot-gallery.sh --device duo)", self.failed())
+
+    def test_a_problem_names_its_folder(self):
+        self.three_devices()
+        (self.out / "ipad" / "en" / "mid-screen.dark.png").unlink()
+        out = self.failed()
+        self.assertIn("CHECK FAILED [en] (", out)
+        self.assertIn("  ipad/en: missing: mid-screen.dark.png", out)
+
+    def test_language_folders_are_judged_too(self):
+        self.three_devices()
+        self.imported("--lang", "fr", manifest=MANIFEST[:2], name="src-fr")
+        done = self.full_check()
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("also checked: iphone/fr (2 cards)", done.stdout)
+        (self.out / "iphone" / "fr" / "alpha-b-q.png").unlink()
+        self.assertIn("  iphone/fr: missing: alpha-b-q.png", self.failed())
+
+    def test_devices_must_name_the_same_scenarios(self):
+        self.three_devices()
+        self.imported("--platform", "duo", manifest=MANIFEST[:2], name="src-duo-old")
+        self.assertIn("duo/en: scenario not in this gallery: mid-screen", self.failed())
+
+    def test_a_language_slug_that_is_no_longer_a_scenario_fails(self):
+        self.three_devices()
+        self.imported("--lang", "fr", manifest=[plain("Gone", "G", "gone")], name="src-fr")
+        self.assertIn("iphone/fr: no longer a scenario: gone", self.failed())
+
+    def test_a_png_outside_the_galleries_is_stray(self):
+        self.three_devices()
+        for relative in ("board-julia.png", "ipad/loose.png", "watch/en/x.png"):
+            (self.out / relative).parent.mkdir(parents=True, exist_ok=True)
+            (self.out / relative).write_bytes(self.small()[0])
+        out = self.failed()
+        for relative in ("board-julia.png", "ipad/loose.png", "watch/en/x.png"):
+            self.assertIn(f"stray image (no gallery): {relative}", out)
+
+    def test_mac_and_artwork_pngs_must_be_named_by_a_slide(self):
+        self.three_devices()
+        self.slides(captures=["mac/mac-hero", "board-julia"], background="artwork/bg")
+        for relative in ("mac/en/mac-hero.png", "mac/fr/mac-hero.png", "artwork/bg.png"):
+            (self.out / relative).parent.mkdir(parents=True, exist_ok=True)
+            (self.out / relative).write_bytes(self.small()[0])
+        done = self.full_check()
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("mac/en (1 window)", done.stdout)
+        (self.out / "mac" / "en" / "x.png").write_bytes(self.small()[0])
+        (self.out / "artwork" / "y.png").write_bytes(self.small()[0])
+        out = self.failed()
+        self.assertIn("stray image (no slide names it): mac/en/x.png", out)
+        self.assertIn("stray image (no slide names it): artwork/y.png", out)
+        self.assertNotIn("mac-hero.png", out)
+
+    def test_the_check_passes_with_no_mac_or_artwork_file(self):
+        self.three_devices()
+        self.slides(captures=["mac/mac-hero"], background="artwork/bg")
+        self.assertEqual(self.full_check().returncode, 0)
+
+    def test_three_partial_english_galleries_fail(self):
+        for device in ("iphone", "ipad", "duo"):
+            done = self.run_script("--import", str(self.source(only={"zeta-screen"}, name=f"p-{device}")), "--partial", "--platform", device)
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        out = self.failed()
+        for device in ("iphone", "ipad", "duo"):
+            for slug in ("mid-screen", "alpha-b-q"):
+                self.assertIn(f"{device}/en: not rendered: {slug}", out)
+
+    def test_skipped_cards_are_named_with_their_folder(self):
+        manifest = [plain("Zeta screen", "Second group", "zeta-screen"),
+                    {**plain("Folded pose", "First group", "folded-pose"), "skipped": "no hinge here"}]
+        for device in ("iphone", "ipad", "duo"):
+            self.imported("--platform", device, manifest=manifest, only={"zeta-screen"}, name=f"s-{device}")
+        done = self.full_check()
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("ipad/en/folded-pose skipped: no hinge here", done.stdout.splitlines())
+
+    def test_a_scenario_file_problem_is_reported_once(self):
+        self.three_devices()
+        bad = self.root / "Bad.swift"
+        bad.write_text("let x = view.preferredColorScheme(.dark)\n")
+        self.env["PREVIEW_GALLERY_SCENARIOS"] = str(bad)
+        self.assertEqual(self.failed().count("forbidden in scenario file Bad.swift"), 1)
 
 
 if __name__ == "__main__":
