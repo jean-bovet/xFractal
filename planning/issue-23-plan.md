@@ -1,6 +1,7 @@
 # Issue #23: the iPad App Store screenshots are rendered at 2064 x 2752
 
-Revision 2 (after review round 1, codex: the output folder is created first; the landing command fails on a wrong
+Revision 3 (after review round 2, codex: the landing command checks the expected file names, counts exactly 55
+matching widths and heights, and accepts only "no match" from the old-size search). Revision 2 (after review round 1, codex: the output folder is created first; the landing command fails on a wrong
 size and covers the two doc lines; headline sizes compared per locale and slide; the vertical claim corrected; all
 eleven locales on the contact sheets). Status: planned, not implemented. Scope: the first three boxes of the issue. The fourth box (uploading the
 new iPad set) is Jean's, at the next screenshot update: this plan uploads nothing and writes nothing to App Store
@@ -110,18 +111,27 @@ All output goes under `.build/issue-23/` (gitignored). `previews/` is gitignored
    `grep -nE "2048 ?x ?2732" .claude/skills/app-store-screenshots/SKILL.md docs/app-store-screenshots.md` prints
    nothing (the only two files that named the size).
 
-Landing command (on the final tree; it fails on a missing file, a wrong size or a leftover old size; no `xcodebuild`,
-because nothing compiled changed; the contact-sheet look above is the part no command makes):
+Landing command (on the final tree, from the workspace root; it fails on a missing or unexpected file, an unreadable
+image, a wrong size, a missing doc or a leftover old size; no `xcodebuild`, because nothing compiled changed; the
+contact-sheet look above is the part no command makes):
 
 ```sh
-app-store-screenshots --config AppStore/screenshots-ipad.json --captures previews/ipad --out .build/issue-23/after --no-open \
-  && [ "$(ls .build/issue-23/after/*/*.png | wc -l | tr -d ' ')" = 55 ] \
-  && ! sips -g pixelWidth -g pixelHeight .build/issue-23/after/*/*.png | grep -E "pixel(Width|Height)" | grep -vE "pixelWidth: 2064|pixelHeight: 2752" \
-  && ! grep -nE "2048 ?x ?2732" .claude/skills/app-store-screenshots/SKILL.md docs/app-store-screenshots.md \
-  && git diff --check main...HEAD && echo "ISSUE 23 OK"
+out=.build/issue-23/after; rm -rf "$out" \
+  && app-store-screenshots --config AppStore/screenshots-ipad.json --captures previews/ipad --out "$out" --no-open \
+  && for l in en-US fr-FR de-DE it es-ES es-MX pt-BR ja tr ar-SA he; do
+       for f in 01-hero 02-deep-zoom-a 03-deep-zoom-b 04-families 05-controls; do
+         [ -f "$out/$l/$f.png" ] || { echo "missing $l/$f.png"; exit 1; }; done; done \
+  && [ "$(ls "$out"/*/*.png | wc -l | tr -d ' ')" = 55 ] \
+  && sizes=$(sips -g pixelWidth -g pixelHeight "$out"/*/*.png) \
+  && [ "$(printf '%s\n' "$sizes" | grep -cxE ' *pixelWidth: 2064')" = 55 ] \
+  && [ "$(printf '%s\n' "$sizes" | grep -cxE ' *pixelHeight: 2752')" = 55 ] \
+  && { grep -nE "2048 ?x ?2732" .claude/skills/app-store-screenshots/SKILL.md docs/app-store-screenshots.md; [ $? -eq 1 ]; } \
+  && git diff --check origin/main...HEAD && echo "ISSUE 23 OK"
 ```
 
-Expected last line: `ISSUE 23 OK`.
+Expected last line: `ISSUE 23 OK`. The five file names are the renderer's (`NN-<slide>.png`, a pair as `-a` and `-b`):
+when the "before" render names them otherwise, correct the list here and say so in the report. Run it as a script
+file (the worktree guard refuses compound commands typed inline).
 
 ## Invariants
 
