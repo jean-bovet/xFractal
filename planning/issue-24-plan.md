@@ -6,7 +6,9 @@ three partial galleries cannot pass the full check; coverage is `iphone/en` only
 `PREVIEW_GALLERY_OUT`; the landing command renders French and the Mac before the full check). Revision 3 (after
 review round 2, codex: every import writes the scenario list, `scenarios.json`, and the full check holds each English
 gallery to it, so a migrated or `--only`-built gallery cannot pass; the first-partial filter is as before;
-`snapshot-mac.sh` gets a stub test of its three changes). Revision 1.
+`snapshot-mac.sh` gets a stub test of its three changes). Revision 4 (after review round 3, codex, no blocker: a
+flat manifest moved by the migration drops the destination's `scenarios.json`). Three review rounds ran, the cap.
+Revision 1.
 Status: planned, not implemented. Scope: the six boxes of the issue. Scripts, their tests, one slides
 file, skills and docs; no app code, no Swift. The pull request says `Closes #24`.
 
@@ -64,7 +66,9 @@ and lose their own pages.
      `--lang`), every `*.png`, `manifest.json`, `coverage.json` and `calibration.json` of `base/<lang>/` moves to
      `base/iphone/<lang>/` with `os.replace`. A flat file always replaces one already there: a flat file exists only
      before a migration, in the rest of an interrupted one, or after an older copy of the script ran again, and in all
-     three it is the newer one. The folder's `index.html` is deleted, then the folder removed when empty;
+     three it is the newer one. When the file moved is a `manifest.json`, the `scenarios.json` of the destination is
+     deleted: the list recorded for the manifest it replaces says nothing of an old script's one, so that gallery
+     fails the full check until it is rendered again (review round 3). The folder's `index.html` is deleted, then the folder removed when empty;
    - `index.html` in every `<iphone|ipad|duo>/<lang>/` is deleted (only the top page remains);
    - `manifest.json` at the top is deleted (the pre-language layout). A `*.png` at the top is **not** deleted: the
      full check reports it as stray. The English import's cleanup of the top (`preview-gallery.py:175-179`) goes.
@@ -231,6 +235,9 @@ messages. New or rewritten:
 - `MigrationTests.test_migration_resumes`: half the files already moved by hand → the command moves the rest and
   loses none; a second run prints no migration line.
 - `MigrationTests.test_a_flat_file_replaces_the_one_already_moved`: the same name on both sides → the flat bytes win.
+- `MigrationTests.test_a_flat_manifest_drops_the_recorded_scenario_list`: `iphone/en` complete with its
+  `scenarios.json`, then a flat `en/manifest.json` of one scenario (an old script ran again) → after any command the
+  `scenarios.json` is gone and the full check says `iphone/en: imported before the layout change`.
 - `MigrationTests.test_device_folders_lose_their_pages_and_keep_their_files`: `ipad/en/index.html` deleted, its PNGs
   and manifest byte-identical; `mac/en/x.png` and `artwork/bg.png` untouched.
 - `MigrationTests.test_a_png_at_the_top_is_kept_and_reported`: replaces
