@@ -62,6 +62,10 @@ for t in xcodebuild buildlock simpool caffeinate coverage-gate python3; do comma
   missing from PATH: stop before any change and tell Jean how to install it (the global rules).
 - Changes you did not make (modified or untracked files): never stash, commit, discard or include
   them. Name them and ask Jean what to do.
+- **A leftover of this skill's own earlier run** is the one exception: when the only modified files are those
+  §4 and §6 write (the version bump, the notes files) and their diff is only that, an earlier run stopped before
+  §7, or Jean said no at §6. Put them back (`git restore <those files>`) and start again, so the gate runs on
+  today's tree. In doubt, it is a change you did not make.
 - `origin/testflight` not an ancestor of `main`: something else was pushed there; Jean sorts it out
   by hand.
 - **`main` requires pull requests** (a GitHub rule): see "Protected `main`" after §8; §2 then lists
@@ -247,7 +251,8 @@ too (e.g. "- No visible changes: build and stability work.").
 
 Show Jean every notes file in full, with the commit list it came from, and ask
 (`AskUserQuestion`) for a yes or his edits. Apply edits and show again until approved. **Do not
-commit before that.**
+commit before that.** If he says no (no build, not edits), put the §4 bump and the notes files back
+(`git restore <those files>`) and stop.
 
 The question names everything his yes starts, since nothing asks again after it: the push of `main`
 and the push of `testflight` (xFractal has no tag here and no companion deploy).
@@ -291,6 +296,8 @@ The push is a fast-forward by construction of §1; on the first run it creates `
 `git branch -f testflight HEAD`), then `git switch main` so the checkout is not left on the release
 branch. Jean merges the pull request with **Create a
 merge commit** — never squash or rebase, which leave `testflight` outside `main` and fail §1 next run.
+Never merge it yourself unless Jean says so (then `gh pr merge <number> --merge`, never `--squash` or
+`--rebase`).
 
 - §1 also lists open `testflight-*` pull requests (`gh pr list --state open --json number,headRefName
   --jq '.[] | select(.headRefName | startswith("testflight-"))'`). When the ancestor check fails, an
@@ -316,6 +323,8 @@ background watcher, no "still running" check-ins. Report right away:
 - that pushing `testflight` started the archive, and where to follow it: App Store Connect ▸ the
   app ▸ Xcode Cloud ▸ Builds shows the run and its build number (never predict it); the
   TestFlight group gets the build when processing ends, with the notes as "What to Test";
+- with a protected `main`, the pull request's URL, and that it must be merged with **Create a merge commit**
+  before the next `/testflight` or `/release`;
 - on a first run, that all of `main` went out and that this push created the `testflight` branch;
 - that the §3 "No CloudKit" check passed on the commit that went out;
 - that the build is checked only once that run finishes: its tests and archive are the check;

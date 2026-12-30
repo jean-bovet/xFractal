@@ -85,7 +85,8 @@ above) exists and 2.0 is live untagged, so What's New covers the changes since t
   it first. Stop.
 - **No tag, range empty**: nothing to release. Stop.
 - **No tag, and `git log --format=%s <candidate>..main` has `Release notes <version>`**: an earlier
-  run stopped after §5. Keep those notes, re-run §6 (`prepare` is idempotent) and continue. A notes
+  run stopped after §5 (a repo landing through pull requests also matches an open PR of that title:
+  `gh pr list --search "Release notes <version>"`). Keep those notes, re-run §6 (`prepare` is idempotent) and continue. A notes
   file without that commit is only a draft: §4 rewrites it from the range. A first release has no
   notes commit: a resumed run simply repeats §2b and §6, both read-only or idempotent.
 - Otherwise it is a **new release** of that range.
@@ -135,7 +136,7 @@ Each prints `PROBLEM`, `CHECK` and `ok` lines. What they cover, and what to judg
 | URLs | Support and marketing URLs on every locale, a privacy policy URL (required), all `https` and returning 200, none on a retired domain |
 | Copyright | Current year |
 | Age rating | Questions Apple added since the last release left unanswered block submission |
-| Email addresses | App Review contact = the `apple-review` address; support pages, description and in-app text use the `public` one |
+| Email addresses | As the global rules place them: the App Review contact is the `apple-review` address; support pages, description and in-app text use the `public` one; the `never-public` address appears nowhere |
 | App Review details | Contact still current; "sign-in required" off unless there is a login; notes that explain every permission (`NS…UsageDescription`) and any hidden or hard-to-reach feature |
 | App Privacy label | Not readable through the API: compare it with what the build collects (permissions, SDKs, network use); an app last updated before 2020 may have none |
 | Features removed since the live version | What's New (§4) must say so; the description must not still promise them |
@@ -225,6 +226,11 @@ attribution trailer:
 git commit -m "Release notes <version>"
 git push origin main
 ```
+
+A repo whose `main` takes pull requests commits on a `release-notes-<version>` branch instead, pushes
+it and opens a PR titled `Release notes <version>` (the subject §2 looks for); Jean merges it, never
+push `main`. §6 does not wait for the merge: `prepare` reads the local file. (xFractal's `main` takes
+direct pushes today.)
 
 The notes commit lands after the candidate on `main`; the tag in §7 still goes on the candidate.
 
