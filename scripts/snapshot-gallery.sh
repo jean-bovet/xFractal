@@ -100,7 +100,7 @@ done
 # The limit of each cleanup step (see `bounded`): a whole number of seconds, 1 to 999999, so no step is started that cannot be timed.
 CLEANUP_LIMIT="${XFRACTAL_SNAPSHOT_CLEANUP_LIMIT:-60}"
 case "$CLEANUP_LIMIT" in
-    ''|*[!0-9]*|0|0[0-9]*|[0-9][0-9][0-9][0-9][0-9][0-9][0-9]*) echo "XFRACTAL_SNAPSHOT_CLEANUP_LIMIT is a whole number of seconds, 1 or more (got '$CLEANUP_LIMIT')" >&2; exit 2 ;;
+    ''|*[!0-9]*|0|0[0-9]*|???????*) echo "XFRACTAL_SNAPSHOT_CLEANUP_LIMIT is a whole number of seconds, 1 or more, at most 999999 (got '$CLEANUP_LIMIT')" >&2; exit 2 ;;
 esac
 
 # The pattern's terms as the snapshot test reads them (split at commas, trimmed, lowercased, empty ones dropped): a
