@@ -763,13 +763,13 @@ cleanup_hang() {   # $1 = case, $2 = pool|fallback, $3 = "" (no signal) or TERM 
     if [ -n "$sig" ]; then wait_for "$T/xcb.pid"; kill -TERM "$(script_pid)"; fi
     wait_for "$pidfile" 300; wait_for "$child" 20
     note_start "$pidfile"; note_start "$child"
+    echo "$pid" > "$T/run.pid"; note_start "$T/run.pid"
     for i in $(seq 1 60); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done   # 6 s from the hang
     expect "$name" "the run ended within 6 s" bash -c '! kill -0 "$0" 2>/dev/null' "$pid"
     for i in $(seq 1 20); do kill -0 "$(cat "$child" 2>/dev/null || echo 0)" 2>/dev/null || break; sleep 0.1; done
     expect "$name" "the hung step was killed" dead "$pidfile"
     expect "$name" "and what it started" dead "$child"
-    kill -KILL "$pid" 2>/dev/null
-    kill_if_same "$pidfile"; kill_if_same "$child"
+    kill_if_same "$T/run.pid"; kill_if_same "$pidfile"; kill_if_same "$child"
     wait "$pid"; local status=$?
     unset STUB_RELEASE_HANG STUB_SHUTDOWN_HANG STUB_TEST_BLOCK
     if [ -z "$sig" ]; then expect "$name" "exits 1" [ "$status" = 1 ]; else expect "$name" "exits 143 (the signal decides)" [ "$status" = 143 ]; fi
