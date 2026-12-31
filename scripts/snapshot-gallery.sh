@@ -53,7 +53,10 @@
 # "<source>:<identity>" once readable): only that boot is ever shut down, a pending one always. An "xFractal Agent"
 # somebody else booted is borrowed and left running. A listing of the simulators that fails is a failure, never
 # "none". INT, TERM and HUP run the same cleanup (owned work stopped: TERM, then KILL after XFRACTAL_SNAPSHOT_KILL_GRACE
-# seconds, 10 by default; owned boot shut down) and exit 130, 143 and 129.
+# seconds, 10 by default; owned boot shut down) and exit 130, 143 and 129. Once the cleanup has started it ignores
+# every INT, TERM and HUP (the first signal decides the status), and each of its steps (the lease release, the
+# shutdown) is killed with what it started after XFRACTAL_SNAPSHOT_CLEANUP_LIMIT seconds (60 by default; a whole
+# number, 1 or more): a step that fails or hits its limit makes a run no signal ended exit 1.
 #
 # The snapshot test ends with its boundary line, `gallery: boundaries isolation=0 network=0` (GalleryBoundaries: the
 # app's real saved state untouched, no request on the shared URL session). The line must appear exactly once in each
@@ -93,6 +96,12 @@ while [ $# -gt 0 ]; do
         *) echo "unknown option: $1" >&2; exit 2 ;;
     esac
 done
+
+# The limit of each cleanup step (see `bounded`): a whole number of seconds, 1 or more, so no step is started that cannot be timed.
+CLEANUP_LIMIT="${XFRACTAL_SNAPSHOT_CLEANUP_LIMIT:-60}"
+case "$CLEANUP_LIMIT" in
+    ''|*[!0-9]*|0|0[0-9]*) echo "XFRACTAL_SNAPSHOT_CLEANUP_LIMIT is a whole number of seconds, 1 or more (got '$CLEANUP_LIMIT')" >&2; exit 2 ;;
+esac
 
 # The pattern's terms as the snapshot test reads them (split at commas, trimmed, lowercased, empty ones dropped): a
 # pattern with no term renders every scenario, so it is a full run.
@@ -182,21 +191,12 @@ trap forget_holder EXIT
 # child run of this script (a one-device run, with its own lease, build, test, import and pass check, its simulator given
 # back before the next pass starts). The first pass that fails ends the run with its status. With no --only the full
 # check of previews/ follows the last import. On INT, TERM or HUP the running pass gets TERM and is waited for (its own
-# cleanup gives its lease back and bounds itself; it is never killed outright); a repeated signal within 2 s of the
-# first is a copy of it, a later one ends the wait (as cleanup_signal does).
+# cleanup gives its lease back and bounds itself; it is never killed outright); every later INT, TERM or HUP is ignored,
+# so the lock is let go only once that cleanup is over.
 if [ "$DEVICE" = all ]; then
     PASS_PID=""
-    ALL_T0=""
     all_signal() {   # $1 = the exit status of the signal
-        if [ -n "$ALL_T0" ]; then
-            if [ $((SECONDS - ALL_T0)) -ge 2 ]; then
-                echo "snapshot-gallery: stopped by a second signal (simpool status shows any lease left)" >&2
-                forget_holder
-                exit "$1"
-            fi
-            return 0
-        fi
-        ALL_T0=$SECONDS
+        trap '' INT TERM HUP
         # A signal between starting a pass and recording its pid still reaches it (the job table knows it).
         [ -n "$PASS_PID" ] || PASS_PID="$(jobs -p | tail -1)"
         [ -z "$PASS_PID" ] || kill -TERM "$PASS_PID" 2>/dev/null || true
@@ -399,28 +399,31 @@ run_xcodebuild() {   # $1 = log file, $2 = build|test, rest = xcodebuild argumen
     return "$rc"
 }
 
-cleanup_signal() {   # $1 = the exit status of the signal
-    if [ $((SECONDS - CLEANUP_T0)) -ge 2 ]; then
-        echo "snapshot-gallery: cleanup stopped by a second signal (simpool status shows any lease left)" >&2
-        forget_holder
-        exit "$1"
-    fi
+# A cleanup step with a limit: it ignores INT, TERM and HUP like the cleanup, so one that hangs is killed (KILL) with
+# everything it started (its own process group, made by a new session). 0 = done, 1 = failed, 124 = killed at the limit.
+bounded() {   # $1 = seconds, rest = a command (not a shell function)
+    python3 -c '
+import os, signal, subprocess, sys
+p = subprocess.Popen(sys.argv[2:], stdin=subprocess.DEVNULL, start_new_session=True)
+try:
+    rc = p.wait(timeout=float(sys.argv[1]))
+except subprocess.TimeoutExpired:
+    os.killpg(p.pid, signal.SIGKILL)
+    p.wait()
+    sys.exit(124)
+sys.exit(0 if rc == 0 else 1)' "$@"
 }
 
 cleanup() {
-    local status=$?
+    local status=$? rc
+    # Once the cleanup has started it ignores every INT, TERM and HUP (a Ctrl-C or a closed terminal often sends more
+    # than one, and one to the whole process group): the lease is always given back. An ignored signal is inherited as
+    # ignored by every command started below. Each step has a limit (CLEANUP_LIMIT) and is killed at it.
+    trap '' INT TERM HUP
     # 75 is the gallery lock's alone (scripts/gallery-lock.py): a later step that gave up with it (a pool, a build slot)
     # ends the run with 1, so a caller never mistakes it for a busy gallery.
     [ "$status" = 75 ] && status=1
-    # A signal often comes more than once (a Ctrl-C or a closed terminal reaches this process directly, the lock holder
-    # passes it on as TERM, and bash may run a pending trap again): an INT, TERM or HUP within 2 s of the cleanup's start
-    # is taken for a copy of the first and ignored, so the lease release is not cut short; a later one ends the cleanup
-    # (a hung cleanup can still be stopped; the holder then frees the lock).
     trap - EXIT
-    CLEANUP_T0=$SECONDS
-    trap 'cleanup_signal 130' INT
-    trap 'cleanup_signal 143' TERM
-    trap 'cleanup_signal 129' HUP
     if [ -n "$CHILD" ]; then
         # TERM first; a child that ignores it is killed after a grace period (only the one this script started), then reaped.
         kill "$CHILD" 2>/dev/null || true
@@ -435,23 +438,37 @@ cleanup() {
         # A lease granted while the script was being signalled is given back too.
         if [ -n "$LEASE_OUT" ]; then LEASED="$(cat "$LEASE_OUT" 2>/dev/null || true)"; fi
         if [ -n "$LEASED" ]; then
-            simpool release "$LEASED" --app "$APP_BUNDLE_ID" \
-                || { echo "could not give simulator $LEASED back to the pool (simpool status)" >&2; status=1; }
+            rc=0
+            bounded "$CLEANUP_LIMIT" simpool release "$LEASED" --app "$APP_BUNDLE_ID" || rc=$?
+            if [ "$rc" = 124 ]; then
+                echo "simulator $LEASED was not given back within $CLEANUP_LIMIT s (simpool status; the pool takes it back once this run has ended)" >&2
+            elif [ "$rc" != 0 ]; then
+                echo "could not give simulator $LEASED back to the pool (simpool status)" >&2
+            fi
+            if [ "$rc" != 0 ] && [ -z "$BY_SIGNAL" ]; then status=1; fi
         fi
     # A pending marker is ours whatever --keep-booted says: an identity that could not be read must not leave a
     # simulator nobody can account for.
     elif [ "$KEEP_BOOTED" = 0 ] || [ "$(sed -n 2p "$MARKER" 2>/dev/null)" = pending ]; then
-        shutdown_ours || status=1
+        # The script's own --shutdown (no lock, no holder line in a pass) is the step: a function cannot be killed as a group.
+        rc=0
+        XFRACTAL_GALLERY_PASS=1 bounded "$CLEANUP_LIMIT" "$ROOT/scripts/snapshot-gallery.sh" --device "$DEVICE" --shutdown || rc=$?
+        if [ "$rc" = 124 ]; then
+            echo "simulator shutdown did not finish within $CLEANUP_LIMIT s; the marker $MARKER is kept, run --shutdown" >&2
+        fi
+        if [ "$rc" != 0 ] && [ -z "$BY_SIGNAL" ]; then status=1; fi
     fi
+    # After a signal the run exits with that signal's status, whatever the cleanup met (the first signal decides).
     # The logs of a failed run stay; the message names the directory.
     [ "$status" = 0 ] && rm -rf "$WORK"
     forget_holder
     exit "$status"
 }
+BY_SIGNAL=""
 trap cleanup EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
-trap 'exit 129' HUP
+trap 'BY_SIGNAL=130; exit 130' INT
+trap 'BY_SIGNAL=143; exit 143' TERM
+trap 'BY_SIGNAL=129; exit 129' HUP
 
 cd "$ROOT"
 

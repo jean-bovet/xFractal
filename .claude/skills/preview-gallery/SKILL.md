@@ -85,10 +85,11 @@ holder (`exec`, same pid) and runs again as its child. The holder keeps the lock
 passes INT, TERM and HUP on as TERM and exits 130, 143 or 129, frees the lock at once when the child is killed outright,
 and empties the holder line when it lets go. The lock is the holder's own descriptor, never passed on (not inheritable),
 so no child of the script holds it. The script's cleanup stops the child it tracks with TERM, kills it after
-`XFRACTAL_SNAPSHOT_KILL_GRACE` seconds (10 by default) and exits with the first signal's status. Not yet in xFractal's
-script (issue #27): the cleanup ignores an INT, TERM or HUP only within 2 s of its start (a Ctrl-C reaches it directly
-and through the holder); one that comes later ends the cleanup at once, with that signal's status, and can leave the
-lease held (`simpool status` shows it).
+`XFRACTAL_SNAPSHOT_KILL_GRACE` seconds (10 by default) and exits with the first signal's status. Once the cleanup
+has started it ignores every INT, TERM and HUP (a Ctrl-C reaches it directly and through the holder), and each of its
+steps (the lease release, the shutdown) is killed with what it started after `XFRACTAL_SNAPSHOT_CLEANUP_LIMIT` seconds
+(60 by default), so the lease is always given back or the cleanup ends. `--device all` ignores every later signal in
+the same way until its pass's cleanup is over.
 
 ## Run: `scripts/snapshot-gallery.sh`
 
@@ -135,8 +136,6 @@ scripts/snapshot-gallery.sh --no-open           # do not open the page (agents, 
   cleanup always finishes**. Once it has started it ignores every INT, TERM and HUP, so no later signal cuts the
   lease release short; a child that does not stop is killed after a short grace (10 s, say), so the cleanup still
   ends. The first signal decides the exit status, after the cleanup: 130 (INT), 143 (TERM) or 129 (HUP).
-  Not yet in xFractal's script (issue #27): a signal more than 2 s after the cleanup's start still ends it (see
-  "The lock is held by a holder process" above).
   - **The holder is named**: each holder writes one line, `pid <n> · <checkout> · since <start time>`, into a note
     next to the lock (xFractal: into the lock file itself), and both the waiting and the exit-75 messages quote it,
     but only when that pid is alive and its start time (`LC_ALL=C ps -o lstart= -p <pid>`) matches the note's (a
@@ -187,8 +186,7 @@ import; with the pool, the lease is released on success, failure and every signa
 stopped, and no `simctl` lifecycle call is made; in the fallback, one simulator at a time (waits at the start, fails if another
 one appears right before the boot, the build or the test), an ownership marker (`pending`, then the boot's identity), a failed
 `simctl list` fails the run, a failed final shutdown keeps the marker and fails the run; in both, every child tracked and
-reaped, INT, TERM and HUP exit 130, 143 and 129 after the cleanup (a repeat within 2 s of the cleanup's start is ignored,
-a later one stops it: issue #27). Limits: the gallery lock serialises gallery runs only; in
+reaped, INT, TERM and HUP exit 130, 143 and 129 after the cleanup (every later signal is ignored once the cleanup has started, and each cleanup step has a limit). Limits: the gallery lock serialises gallery runs only; in
 the fallback another session's `xcodebuild` of xFractal is not serialised with it, and a simulator booted after the last
 re-check is noticed by the next run. `xcodebuild` can hang after a failed test: stop the process the script
 started, never one it did not.
@@ -395,8 +393,7 @@ stripped). xFractal's harness writes the scale: the Duo's inner poses
 (951 x 669 and 669 x 951 pt) at 3x, every other size at 2x. An `--only` run replaces only its own images (and removes those of deleted scenarios) and its partial check
 judges those scenarios only, by every rule above (a stray image counts only when it belongs to one of them; every other
 stray is the full check's business; the scenario-file and duplicate-slug rules stay whole-gallery rules; a scope that matches nothing fails); the full
-check covers every scenario of the manifest. Not yet in xFractal's script (issue #27): the partial check looks for
-duplicate slugs among its own scenarios only. In xFractal the full check also judges every `--lang` folder it finds,
+check covers every scenario of the manifest. In xFractal the full check also judges every `--lang` folder it finds,
 each against its own manifest (see the languages paragraph above). A `/develop` landing gate is done when the partial
 check of its scenarios passes; a full gallery (`--device all`, and `/testflight`'s full run) only when the full check
 [en] passes.
