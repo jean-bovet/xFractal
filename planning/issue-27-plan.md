@@ -4,7 +4,10 @@ Revision 2 (after review round 1, codex: after a signal the exit status stays th
 fails or hits its limit; a step runs in its own process group and the group is killed at the limit, in place of a walk
 of the process tree, so the fallback shutdown runs as the script's own `--shutdown`; the new test cases wait on a gate
 file, not on a sleep, clear the first pass's markers and signal the holder alone in `--device all`; the landing
-command adds the Mac tests). Revision 1.
+command adds the Mac tests). Revision 3 (after review round 2, codex: the limit is checked as a whole number of seconds,
+1 or more, before anything runs; `BY_SIGNAL` starts empty; `bounded` returns 0, 1 or 124 only; the hang cases time
+from the moment the stub hangs and poll for the group's last process). Two review rounds ran; the one blocker of
+round 2 is closed by the limit's check, so no third. Revision 1.
 Status: planned. Scope: `scripts/snapshot-gallery.sh`, `scripts/preview-gallery.py`, their two test files, the
 `preview-gallery` skill. No app code, no Swift, no project file. The pull request says `Closes #27`.
 
@@ -60,7 +63,7 @@ No signal stops these steps any more (they inherit "ignore"), so each gets a lim
 
   ```sh
   # A cleanup step with a limit: it ignores INT, TERM and HUP like the cleanup, so one that hangs is killed (KILL)
-  # with everything it started (its own process group). 124 = killed at the limit, and only then.
+  # with everything it started (its own process group). 0 = done, 1 = failed, 124 = killed at the limit.
   bounded() {   # $1 = seconds, rest = a command (not a shell function)
       python3 -c '
   import os, signal, subprocess, sys
@@ -71,7 +74,7 @@ No signal stops these steps any more (they inherit "ignore"), so each gets a lim
       os.killpg(p.pid, signal.SIGKILL)
       p.wait()
       sys.exit(124)
-  sys.exit(rc if 0 <= rc != 124 else 1)' "$@"
+  sys.exit(0 if rc == 0 else 1)' "$@"
   }
   ```
 
@@ -81,7 +84,10 @@ No signal stops these steps any more (they inherit "ignore"), so each gets a lim
 - The limit: `CLEANUP_LIMIT="${XFRACTAL_SNAPSHOT_CLEANUP_LIMIT:-60}"` seconds, per step. Not
   `XFRACTAL_SNAPSHOT_KILL_GRACE` (10 s): that is the wait before killing a child already told to stop; a real
   simulator shutdown, or a release whose reap shuts idle simulators down, can take longer than 10 s and must not be
-  cut. The variable exists for the lifecycle tests (as `KILL_GRACE` does), which set it to 1.
+  cut. The variable exists for the lifecycle tests (as `KILL_GRACE` does), which set it to 1. It is checked where
+  the options are (before the lock, a lease or a boot): anything but a whole number of seconds, 1 or more
+  (`bad`, `0`, `inf`, `1.5`), is `XFRACTAL_SNAPSHOT_CLEANUP_LIMIT is a whole number of seconds, 1 or more` and exit
+  2, so the helper never starts a step it cannot time.
 - Pool: `bounded "$CLEANUP_LIMIT" simpool release "$LEASED" --app "$APP_BUNDLE_ID"`. A release that fails prints
   today's line; one killed at the limit (124) prints
   `simulator <udid> was not given back within <n> s (simpool status; the pool takes it back once this run has ended)`
@@ -93,7 +99,9 @@ No signal stops these steps any more (they inherit "ignore"), so each gets a lim
   (`:319-326`) on that device's marker. `shutdown_ours` does not change. At the limit:
   `simulator shutdown did not finish within <n> s; the marker <path> is kept, run --shutdown`; the marker is kept, as
   after a failed shutdown today.
-- **The exit status of a failed step.** The three signal traps record the signal (`BY_SIGNAL=130; exit 130`, …). A
+- **The exit status of a failed step.** `BY_SIGNAL=""` is set beside `CHILD=""` (`:368`, before the traps; the
+  script runs under `set -u` and must not read a caller's value). The three signal traps record the signal
+  (`BY_SIGNAL=130; exit 130`, …). A
   cleanup step that fails or hits its limit always prints its line; it sets `status=1` only when `BY_SIGNAL` is
   empty. After a signal the run exits with that signal's status whatever the cleanup met (the shared rule: the first
   signal decides), also when the signal reached the script directly and not through the holder.
@@ -147,7 +155,8 @@ Red first: each new case fails on today's script for the reason given, then pass
 `scripts/test_snapshot_gallery.sh`. Stub changes: the `simpool release` stub touches `$TMPDIR/released` when it
 ends; with `STUB_RELEASE_GATE` it touches `releasing`, then waits (20 s at most) for the file `$TMPDIR/release.go`
 before it ends; with `STUB_RELEASE_HANG` it writes its pid to `$TMPDIR/release.pid`, starts a `sleep 60` child whose
-pid goes to `$TMPDIR/release-child.pid`, ignores TERM and loops. The `simctl shutdown` stub has the same three
+pid goes to `$TMPDIR/release-child.pid`, ignores TERM and loops. In cases 3-5 the 6 s start when that pid file
+appears, and the test polls up to 2 s more for the child to be gone (the helper reaps only the group's leader). The `simctl shutdown` stub has the same three
 (`STUB_SHUTDOWN_GATE` with `shutting-down` and `shutdown.go`, `STUB_SHUTDOWN_HANG` with `shutdown.pid` and
 `shutdown-child.pid`); `setup` unsets the new variables. No new case depends on a sleep racing a stub: each sends its
 late signals, checks, then opens the gate. Where it stays readable the cases extend the existing helpers
@@ -179,14 +188,16 @@ late signals, checks, then opens the gate. Where it stays readable the cases ext
    0.5 s later: the run is still alive, the lock held, no "stopped by a second signal". Then `release.go`: exit 143,
    `released` exists, lease order `acquire:iphone release acquire:ipad release`, lock free, holder line empty.
    Red today: the run is over and the lock free while the iPad's release is still waiting at its gate.
-7. Unchanged and still green: every `signalled_*`, `pool_signalled_*`, `pool_all_signalled_*`,
+7. `cleanup_limit_refused`: `XFRACTAL_SNAPSHOT_CLEANUP_LIMIT=bad` (then `0`, `inf`): exit 2, the message, nothing
+   leased, built or booted. Red today: the run goes ahead.
+8. Unchanged and still green: every `signalled_*`, `pool_signalled_*`, `pool_all_signalled_*`,
    `lock_kept_through_cleanup*`, `*_ignoring_term`, `failed_shutdown`, `failed_final_shutdown`, `keep_booted` case
-   (`KILL_GRACE=1` in `setup`; the default limit of 60 s is far above the 4 s slow release). The six new names join
+   (`KILL_GRACE=1` in `setup`; the default limit of 60 s is far above the 4 s slow release). The seven new names join
    `ALL`/`POOL_CASES`; `cleanup_second_repeat` leaves them.
 
 `scripts/test_preview_gallery.py`, `PartialCheckTests`:
 
-8. `test_a_duplicate_slug_among_the_other_scenarios_fails`: a gallery imported with `MANIFEST` plus a second
+9. `test_a_duplicate_slug_among_the_other_scenarios_fails`: a gallery imported with `MANIFEST` plus a second
    `zeta-screen` (as `CheckTests.test_duplicate_slug`), then `--check --only mid`: exit 1, `duplicate slug:
    zeta-screen`. Red today: exit 0. `CheckTests.test_duplicate_slug` (full check) stays as it is.
 
@@ -236,7 +247,7 @@ None.
 
 ## Steps
 
-1. **The cleanup always finishes** — A, B and C in `scripts/snapshot-gallery.sh`, with test cases 1-6 written first
-   and red, then green with case 7; header and cleanup comments (E, script part).
-2. **Duplicate slugs in a partial check, and the skill** — D with test 8 written first and red; the four passages of
+1. **The cleanup always finishes** — A, B and C in `scripts/snapshot-gallery.sh`, with test cases 1-7 written first
+   and red, then green with case 8; header and cleanup comments (E, script part).
+2. **Duplicate slugs in a partial check, and the skill** — D with test 9 written first and red; the four passages of
    `.claude/skills/preview-gallery/SKILL.md` (E).
