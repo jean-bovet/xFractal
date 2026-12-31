@@ -702,9 +702,13 @@ lock_wait_signalled() {
 # included: the lease is given back (or the simulator shut down) whatever comes, and the first signal decides the status.
 GROUPED='import os, signal, sys; os.setpgid(0, 0); signal.signal(signal.SIGINT, signal.SIG_DFL); os.execv(sys.argv[1], sys.argv[1:])'
 script_pid() { sed -n 's/^pid \([0-9]*\) .*/\1/p' "$XFRACTAL_SNAPSHOT_LOCK"; }
-wait_for() {   # $1 = a file, $2 = tenths of a second (100)
+wait_for() {   # $1 = a file with something in it (a pid), $2 = tenths of a second (100)
     local i; for i in $(seq 1 "${2:-100}"); do [ -s "$1" ] && return 0; sleep 0.1; done; return 1
 }
+wait_gate() {   # $1 = a file a stub touched (empty), $2 = tenths of a second (100)
+    local i; for i in $(seq 1 "${2:-100}"); do [ -e "$1" ] && return 0; sleep 0.1; done; return 1
+}
+kill_if_alive() { kill -0 "$1" 2>/dev/null && kill -KILL "$1" 2>/dev/null; return 0; }
 lock_is_held() { ! /usr/bin/lockf -k -s -t 0 "$XFRACTAL_SNAPSHOT_LOCK" true; }
 sim_is_booted() { grep -q '"state": "Booted"' "$STUB_STATE"; }
 grep_not() { ! grep -q "$1" "$2"; }
@@ -719,7 +723,7 @@ cleanup_late_signals() {   # $1 = case, $2 = pool|fallback, $3 = the first signa
     wait_for "$T/xcb.pid"
     local script; script="$(script_pid)"
     kill -"$sig" "$pid"
-    wait_for "$T/$busy" 50
+    wait_gate "$T/$busy" 50
     sleep 2.5   # past the two seconds the old cleanup ignored a repeat for
     kill -HUP -- "-$pid" 2>/dev/null; kill -TERM "$script" 2>/dev/null
     sleep 0.5
@@ -756,8 +760,8 @@ cleanup_hang() {   # $1 = case, $2 = pool|fallback, $3 = "" (no signal) or TERM 
     for i in $(seq 1 20); do kill -0 "$(cat "$child" 2>/dev/null || echo 0)" 2>/dev/null || break; sleep 0.1; done
     expect "$name" "the hung step was killed" dead "$pidfile"
     expect "$name" "and what it started" dead "$child"
-    kill -KILL "$pid" 2>/dev/null; [ -s "$pidfile" ] && kill -KILL "$(cat "$pidfile")" 2>/dev/null
-    [ -s "$child" ] && kill -KILL "$(cat "$child")" 2>/dev/null
+    kill_if_alive "$pid"; [ -s "$pidfile" ] && kill_if_alive "$(cat "$pidfile")"
+    [ -s "$child" ] && kill_if_alive "$(cat "$child")"
     wait "$pid"; local status=$?
     unset STUB_RELEASE_HANG STUB_SHUTDOWN_HANG STUB_TEST_BLOCK
     if [ -z "$sig" ]; then expect "$name" "exits 1" [ "$status" = 1 ]; else expect "$name" "exits 143 (the signal decides)" [ "$status" = 143 ]; fi
@@ -772,7 +776,7 @@ cleanup_shutdown_hangs() { cleanup_hang cleanup_shutdown_hangs fallback ""; }
 
 cleanup_limit_refused() {
     local v
-    for v in bad 0 inf 1.5; do
+    for v in bad 0 inf 1.5 -1; do
         pool_setup
         XFRACTAL_SNAPSHOT_CLEANUP_LIMIT="$v" gallery --no-open; local status=$?
         expect cleanup_limit_refused "'$v': exits 2" [ "$status" = 2 ]
@@ -780,6 +784,9 @@ cleanup_limit_refused() {
         expect cleanup_limit_refused "'$v': nothing leased" not_called "simpool acquire"
         expect cleanup_limit_refused "'$v': nothing built" not_called xcodebuild
     done
+    pool_setup
+    XFRACTAL_SNAPSHOT_CLEANUP_LIMIT="$(printf '9%.0s' $(seq 1 309))" gallery --no-open; local status=$?
+    expect cleanup_limit_refused "309 nines: exits 2" [ "$status" = 2 ]
 }
 
 # The script killed outright (KILL, no cleanup): the holder lets go within a second, though the stub test it started is
@@ -1277,7 +1284,7 @@ pool_all_signalled_repeat() {   # a repeated signal to the holder never ends --d
     local script; script="$(script_pid)"
     unset STUB_RELEASE_GATE STUB_TEST_BLOCK_DEVICE
     kill -TERM "$pid"
-    wait_for "$T/releasing" 100
+    wait_gate "$T/releasing" 100
     sleep 2.5
     kill -TERM "$pid" 2>/dev/null; kill -HUP "$pid" 2>/dev/null
     kill -TERM "$script" 2>/dev/null; kill -HUP "$script" 2>/dev/null   # and straight to the --device all run
