@@ -1251,6 +1251,14 @@ class PartialCheckTests(GalleryTestCase):
         self.assertIn("CHECK FAILED [en]", done.stdout)
         self.assertIn("blank render (every pixel one colour): mid-screen.png", done.stdout)
 
+    def test_a_duplicate_slug_among_the_other_scenarios_fails(self):
+        # The duplicate-slug rule is a whole-gallery rule: a pattern that does not name the duplicate does not hide it.
+        self.imported(manifest=MANIFEST + [plain("Zeta again", "Second group", "zeta-screen")])
+        self.partial_import({"mid-screen"})
+        done = self.check("--only", "mid")
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn("duplicate slug: zeta-screen", done.stdout)
+
     def test_a_named_scenario_without_its_images_fails(self):
         self.imported(manifest=MANIFEST[:2])
         self.partial_import({"zeta-screen"})

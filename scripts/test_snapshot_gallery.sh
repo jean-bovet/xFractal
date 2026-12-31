@@ -23,7 +23,8 @@ setup() {   # $1 = state ("Booted"|"Shutdown"|"missing"), $2 = lastBootedAt
         STUB_BOOTSTATUS_BLOCK STUB_BUILD_BLOCK STUB_TEST_BLOCK STUB_BUILD_FAIL STUB_TEST_MODE STUB_OTHER_DURING_BUILD \
         STUB_IDENT_AFTER STUB_BOOT_NOOP STUB_SHUTDOWN_FAIL_AFTER_TEST STUB_IGNORE_TERM STUB_ACQUIRE_FAIL STUB_ACQUIRE_BLOCK \
         STUB_BOUNDARY STUB_BOUNDARY_en STUB_BOUNDARY_fr STUB_RELEASE_SLOW STUB_BOOT_STATUS STUB_BUILDLOCK_STATUS \
-        STUB_BUILD_BLOCK_NTH STUB_TEST_BLOCK_DEVICE STUB_TEST_FAIL_DEVICE
+        STUB_BUILD_BLOCK_NTH STUB_TEST_BLOCK_DEVICE STUB_TEST_FAIL_DEVICE STUB_RELEASE_GATE STUB_RELEASE_HANG STUB_SHUTDOWN_GATE \
+        STUB_SHUTDOWN_HANG XFRACTAL_SNAPSHOT_CLEANUP_LIMIT
     : > "$STUB_LOG"
     if [ "$1" = missing ]; then
         echo '{"devices": {"iOS 27.0": []}}' > "$STUB_STATE"
@@ -101,7 +102,16 @@ PY
         [ -n "${STUB_BOOTSTATUS_BLOCK:-}" ] && { echo $$ > "$TMPDIR/boot.pid"; if [ -n "${STUB_IGNORE_TERM:-}" ]; then trap '' TERM; while :; do sleep 0.2; done; fi; exec sleep 60; }
         [ -n "${STUB_OTHER_ON_BOOTSTATUS:-}" ] && add_other Midway
         exit 0 ;;
-    shutdown) fails shutdown && { echo "shutdown refused" >&2; exit 1; }; set_state Shutdown "$3" ;;
+    shutdown)
+        fails shutdown && { echo "shutdown refused" >&2; exit 1; }
+        if [ -n "${STUB_SHUTDOWN_HANG:-}" ]; then   # ignores TERM, has a child, never ends
+            echo $$ > "$TMPDIR/shutdown.pid"; sleep 60 & echo $! > "$TMPDIR/shutdown-child.pid"; trap '' TERM; while :; do sleep 0.2; done
+        fi
+        if [ -n "${STUB_SHUTDOWN_GATE:-}" ]; then   # waits (20 s at most) for the test to open the gate
+            touch "$TMPDIR/shutting-down"
+            for _ in $(seq 1 200); do [ -e "$TMPDIR/shutdown.go" ] && break; sleep 0.1; done
+        fi
+        set_state Shutdown "$3" ;;
     create) echo "$UDID_NEW" ;;
 esac
 STUB
@@ -209,7 +219,16 @@ case "$1" in
         [ -n "${STUB_ACQUIRE_FAIL:-}" ] && { echo "simpool: no simulator within the wait" >&2; exit 75; }
         [ -n "${STUB_ACQUIRE_BLOCK:-}" ] && { echo $$ > "$TMPDIR/acquire.pid"; exec sleep 60; }
         echo "77777777-0000-0000-0000-000000000000" ;;
-    release) if [ -n "${STUB_RELEASE_SLOW:-}" ]; then touch "$TMPDIR/releasing"; sleep 4; fi ;;
+    release)
+        if [ -n "${STUB_RELEASE_HANG:-}" ]; then   # ignores TERM, has a child, never ends
+            echo $$ > "$TMPDIR/release.pid"; sleep 60 & echo $! > "$TMPDIR/release-child.pid"; trap '' TERM; while :; do sleep 0.2; done
+        fi
+        if [ -n "${STUB_RELEASE_GATE:-}" ]; then   # waits (20 s at most) for the test to open the gate
+            touch "$TMPDIR/releasing"
+            for _ in $(seq 1 200); do [ -e "$TMPDIR/release.go" ] && break; sleep 0.1; done
+        fi
+        if [ -n "${STUB_RELEASE_SLOW:-}" ]; then touch "$TMPDIR/releasing"; sleep 4; fi
+        touch "$TMPDIR/released" ;;
     *) exit 2 ;;
 esac
 STUB
@@ -679,22 +698,103 @@ lock_wait_signalled() {
     expect lock_wait_signalled "built nothing" not_called xcodebuild
 }
 
-# A signal more than 2 s into the cleanup ends it (a hung cleanup can be stopped); one right away is a copy of the first.
-cleanup_second_repeat() {
-    pool_setup
-    STUB_TEST_BLOCK=1 STUB_RELEASE_SLOW=1 "$TREE/scripts/snapshot-gallery.sh" --no-open > "$T/out.log" 2>&1 &
-    local pid=$! i
-    for i in $(seq 1 100); do [ -s "$T/xcb.pid" ] && break; sleep 0.1; done
-    local script; script="$(sed -n 's/^pid \([0-9]*\) .*/\1/p' "$XFRACTAL_SNAPSHOT_LOCK")"
-    kill -TERM "$pid"
-    for i in $(seq 1 50); do [ -e "$T/releasing" ] && break; sleep 0.1; done
-    kill -TERM "$script"; sleep 2.5
-    expect cleanup_second_repeat "a repeat right away is ignored" bash -c '! grep -q "cleanup stopped" "$0"' "$T/out.log"
-    kill -TERM "$script"
+# Once the cleanup has started it ignores every INT, TERM and HUP, a late one and one sent to the whole process group
+# included: the lease is given back (or the simulator shut down) whatever comes, and the first signal decides the status.
+GROUPED='import os, signal, sys; os.setpgid(0, 0); signal.signal(signal.SIGINT, signal.SIG_DFL); os.execv(sys.argv[1], sys.argv[1:])'
+script_pid() { sed -n 's/^pid \([0-9]*\) .*/\1/p' "$XFRACTAL_SNAPSHOT_LOCK"; }
+wait_for() {   # $1 = a file with something in it (a pid), $2 = tenths of a second (100)
+    local i; for i in $(seq 1 "${2:-100}"); do [ -s "$1" ] && return 0; sleep 0.1; done; return 1
+}
+wait_gate() {   # $1 = a file a stub touched (empty), $2 = tenths of a second (100)
+    local i; for i in $(seq 1 "${2:-100}"); do [ -e "$1" ] && return 0; sleep 0.1; done; return 1
+}
+# A recorded pid is killed only while it is still the process first seen: its start time is kept beside the pid file.
+note_start() { [ -s "$1" ] && lstart_of "$(cat "$1")" > "$1.lstart" 2>/dev/null; return 0; }
+kill_if_same() {   # $1 = a pid file
+    local pid; [ -s "$1" ] && [ -s "$1.lstart" ] || return 0
+    pid="$(cat "$1")"
+    [ "$(lstart_of "$pid" 2>/dev/null)" = "$(cat "$1.lstart")" ] && kill -KILL "$pid" 2>/dev/null
+    return 0
+}
+lock_is_held() { ! /usr/bin/lockf -k -s -t 0 "$XFRACTAL_SNAPSHOT_LOCK" true; }
+sim_is_booted() { grep -q '"state": "Booted"' "$STUB_STATE"; }
+grep_not() { ! grep -q "$1" "$2"; }
+
+cleanup_late_signals() {   # $1 = case, $2 = pool|fallback, $3 = the first signal (to the holder)
+    local name="$1" kind="$2" sig="$3" want busy go gate
+    case "$sig" in INT) want=130 ;; TERM) want=143 ;; HUP) want=129 ;; esac
+    if [ "$kind" = pool ]; then pool_setup; gate=STUB_RELEASE_GATE; busy=releasing; go=release.go
+    else setup Shutdown; gate=STUB_SHUTDOWN_GATE; busy=shutting-down; go=shutdown.go; fi
+    env STUB_TEST_BLOCK=1 "$gate=1" python3 -c "$GROUPED" "$TREE/scripts/snapshot-gallery.sh" --no-open > "$T/out.log" 2>&1 &
+    local pid=$!
+    wait_for "$T/xcb.pid"
+    local script; script="$(script_pid)"
+    kill -"$sig" "$pid"
+    wait_gate "$T/$busy" 50
+    sleep 2.5   # past the two seconds the old cleanup ignored a repeat for
+    kill -HUP -- "-$pid" 2>/dev/null; kill -TERM "$script" 2>/dev/null
+    sleep 0.5
+    expect "$name" "the run is still going" kill -0 "$pid"
+    expect "$name" "no 'cleanup stopped'" grep_not "cleanup stopped" "$T/out.log"
+    expect "$name" "the lock is held" lock_is_held
+    if [ "$kind" = pool ]; then expect "$name" "the release was not cut" bash -c '[ ! -e "$0/released" ]' "$T"
+    else expect "$name" "the simulator is still booted" sim_is_booted; fi
+    touch "$T/$go"
     wait "$pid"; local status=$?
-    expect cleanup_second_repeat "exits 143" [ "$status" = 143 ]
-    expect cleanup_second_repeat "said the cleanup was stopped" grep -q "cleanup stopped by a second signal" "$T/out.log"
-    expect cleanup_second_repeat "the lock is free" lock_free
+    expect "$name" "exits $want" [ "$status" = "$want" ]
+    if [ "$kind" = pool ]; then expect "$name" "the lease was given back" bash -c '[ -e "$0/released" ]' "$T"
+    else expect "$name" "the simulator was shut down" bash -c '! grep -q "\"state\": \"Booted\"" "$0"' "$STUB_STATE"
+         expect "$name" "marker removed" marker_absent; fi
+    expect "$name" "the lock is free" lock_free
+    expect "$name" "the line is cleared" lock_file_empty
+}
+cleanup_ignores_later_signals() { cleanup_late_signals cleanup_ignores_later_signals pool TERM; }
+cleanup_ignores_later_signals_fallback() { cleanup_late_signals cleanup_ignores_later_signals_fallback fallback INT; }
+
+# A cleanup step that hangs is killed at its limit, with what it started, and the run ends.
+cleanup_hang() {   # $1 = case, $2 = pool|fallback, $3 = "" (no signal) or TERM (to the script alone)
+    local name="$1" kind="$2" sig="$3" pidfile child
+    if [ "$kind" = pool ]; then pool_setup; export STUB_RELEASE_HANG=1; pidfile="$T/release.pid"; child="$T/release-child.pid"
+    else setup Shutdown; export STUB_SHUTDOWN_HANG=1; pidfile="$T/shutdown.pid"; child="$T/shutdown-child.pid"; fi
+    export XFRACTAL_SNAPSHOT_CLEANUP_LIMIT=1
+    [ -z "$sig" ] || export STUB_TEST_BLOCK=1
+    "$TREE/scripts/snapshot-gallery.sh" --no-open > "$T/out.log" 2>&1 &
+    local pid=$! i
+    if [ -n "$sig" ]; then wait_for "$T/xcb.pid"; kill -TERM "$(script_pid)"; fi
+    wait_for "$pidfile" 300; wait_for "$child" 20
+    note_start "$pidfile"; note_start "$child"
+    echo "$pid" > "$T/run.pid"; note_start "$T/run.pid"
+    for i in $(seq 1 60); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done   # 6 s from the hang
+    expect "$name" "the run ended within 6 s" bash -c '! kill -0 "$0" 2>/dev/null' "$pid"
+    for i in $(seq 1 20); do kill -0 "$(cat "$child" 2>/dev/null || echo 0)" 2>/dev/null || break; sleep 0.1; done
+    expect "$name" "the hung step was killed" dead "$pidfile"
+    expect "$name" "and what it started" dead "$child"
+    kill_if_same "$T/run.pid"; kill_if_same "$pidfile"; kill_if_same "$child"
+    wait "$pid"; local status=$?
+    unset STUB_RELEASE_HANG STUB_SHUTDOWN_HANG STUB_TEST_BLOCK
+    if [ -z "$sig" ]; then expect "$name" "exits 1" [ "$status" = 1 ]; else expect "$name" "exits 143 (the signal decides)" [ "$status" = 143 ]; fi
+    if [ "$kind" = pool ]; then expect "$name" "said it was not given back" grep -q "was not given back within 1 s" "$T/out.log"
+    else expect "$name" "said the shutdown did not finish" grep -q "did not finish within 1 s" "$T/out.log"
+         expect "$name" "marker kept" marker_exists; fi
+    expect "$name" "the lock is free" lock_free
+}
+cleanup_release_hangs() { cleanup_hang cleanup_release_hangs pool ""; }
+cleanup_release_hangs_after_term() { cleanup_hang cleanup_release_hangs_after_term pool TERM; }
+cleanup_shutdown_hangs() { cleanup_hang cleanup_shutdown_hangs fallback ""; }
+
+cleanup_limit_refused() {
+    local v
+    for v in bad 0 inf 1.5 -1; do
+        pool_setup
+        XFRACTAL_SNAPSHOT_CLEANUP_LIMIT="$v" gallery --no-open; local status=$?
+        expect cleanup_limit_refused "'$v': exits 2" [ "$status" = 2 ]
+        expect cleanup_limit_refused "'$v': says what it wants" grep -q "XFRACTAL_SNAPSHOT_CLEANUP_LIMIT is a whole number of seconds, 1 or more" "$T/out.log"
+        expect cleanup_limit_refused "'$v': nothing leased" not_called "simpool acquire"
+        expect cleanup_limit_refused "'$v': nothing built" not_called xcodebuild
+    done
+    pool_setup
+    XFRACTAL_SNAPSHOT_CLEANUP_LIMIT="$(printf '9%.0s' $(seq 1 309))" gallery --no-open; local status=$?
+    expect cleanup_limit_refused "309 nines: exits 2" [ "$status" = 2 ]
 }
 
 # The script killed outright (KILL, no cleanup): the holder lets go within a second, though the stub test it started is
@@ -1180,6 +1280,35 @@ pool_all_signalled() {   # $1 = signal, $2 = what blocks the second pass (build|
 pool_all_signalled_term_test() { pool_all_signalled TERM test; }
 pool_all_signalled_int_build() { pool_all_signalled INT build; }
 
+pool_all_signalled_repeat() {   # a repeated signal to the holder never ends --device all before its pass's cleanup
+    pool_setup
+    export STUB_RELEASE_GATE=1 STUB_TEST_BLOCK_DEVICE=ipad
+    touch "$T/release.go"
+    python3 -c 'import os, signal, sys; signal.signal(signal.SIGINT, signal.SIG_DFL); os.execv(sys.argv[1], sys.argv[1:])' \
+        "$TREE/scripts/snapshot-gallery.sh" --device all --no-open > "$T/out.log" 2>&1 &
+    local pid=$!
+    wait_for "$T/xcb.pid"
+    rm -f "$T/release.go" "$T/releasing" "$T/released"
+    local script; script="$(script_pid)"
+    unset STUB_RELEASE_GATE STUB_TEST_BLOCK_DEVICE
+    kill -TERM "$pid"
+    wait_gate "$T/releasing" 100
+    sleep 2.5
+    kill -TERM "$pid" 2>/dev/null; kill -HUP "$pid" 2>/dev/null
+    kill -TERM "$script" 2>/dev/null; kill -HUP "$script" 2>/dev/null   # and straight to the --device all run
+    sleep 0.5
+    expect pool_all_signalled_repeat "the run is still going" kill -0 "$pid"
+    expect pool_all_signalled_repeat "the lock is held" lock_is_held
+    expect pool_all_signalled_repeat "no 'second signal'" grep_not "stopped by a second signal" "$T/out.log"
+    touch "$T/release.go"
+    wait "$pid"; local status=$?
+    expect pool_all_signalled_repeat "exits 143" [ "$status" = 143 ]
+    expect pool_all_signalled_repeat "the iPad's lease was given back" bash -c '[ -e "$0/released" ]' "$T"
+    expect pool_all_signalled_repeat "iPhone and iPad leases given back, no third" lease_order_is "acquire:iphone release acquire:ipad release"
+    expect pool_all_signalled_repeat "the lock is free" lock_free
+    expect pool_all_signalled_repeat "the holder line is empty" lock_file_empty
+}
+
 pool_all_holder_line() {   # the lock file names the run that holds the lock, the same line during every pass
     pool_setup
     gallery --device all --no-open; local status=$?
@@ -1228,14 +1357,14 @@ pool_signalled_int_acquire pool_signalled_int_build pool_signalled_int_test pool
 pool_signalled_hup_test boundary_missing boundary_network boundary_isolation boundary_malformed boundary_trailing boundary_missing_fallback
 boundary_per_language boundary_twice boundary_twice_per_language lock_held_given_udid other_75_is_1
 pool_artwork_follows_the_output_root pool_all pool_all_only pool_all_pass_fails pool_all_full_check_fails pool_all_signalled_term_test
-pool_all_signalled_int_build pool_all_holder_line pool_all_given_udid pool_all_shutdown all_fallback"
+pool_all_signalled_int_build pool_all_signalled_repeat pool_all_holder_line pool_all_given_udid pool_all_shutdown all_fallback"
 
 ALL="pending_marker interrupted_retry delayed_identity boot_not_booted fallback_identity identity_source_change
 stale_marker borrowed borrowed_run owned no_create keep_booted owned_run given_udid failed_list_shutdown failed_list_run waits_for_other
 appears_before_boot appears_before_build appears_before_test build_fails test_fails import_fails check_fails
 interrupted_readiness signalled_int_bootstatus signalled_int_build signalled_int_test signalled_term_bootstatus signalled_term_build
 signalled_term_test signalled_hup_bootstatus signalled_hup_build signalled_hup_test signalled_term_bootstatus_ignoring_term
-signalled_term_build_ignoring_term signalled_term_test_ignoring_term lock_held lock_holder_stale lock_names_running_run lock_holder_cleared lock_kept_through_cleanup lock_kept_through_cleanup_int lock_wait_signalled cleanup_second_repeat lock_freed_on_kill failed_shutdown failed_final_shutdown
+signalled_term_build_ignoring_term signalled_term_test_ignoring_term lock_held lock_holder_stale lock_names_running_run lock_holder_cleared lock_kept_through_cleanup lock_kept_through_cleanup_int lock_wait_signalled cleanup_ignores_later_signals cleanup_ignores_later_signals_fallback cleanup_release_hangs cleanup_release_hangs_after_term cleanup_shutdown_hangs cleanup_limit_refused lock_freed_on_kill failed_shutdown failed_final_shutdown
 $POOL_CASES"
 for c in ${@:-$ALL}; do
     if declare -F "$c" > /dev/null; then "$c"; else echo "FAIL unknown case: $c"; FAILED=1; fi

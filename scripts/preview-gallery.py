@@ -590,15 +590,17 @@ def check_gallery(out, lang, only=None, measure=False, check_render_scale=True):
     calibration lines of --measure."""
     manifest = load_manifest(out)
     problems = []
+    # A duplicate slug is a whole-gallery rule: a partial check reads the whole manifest for it.
+    slugs = [e["slug"] for e in manifest]
+    for slug in sorted({s for s in slugs if slugs.count(s) > 1}):
+        problems.append(f"duplicate slug: {slug}")
     if only is not None:
         # The partial check: the page keeps every card, the rules below judge only the scenarios the pattern names.
         terms = only_terms(only)
         manifest = [e for e in manifest if selected_by(e, terms)]
         if not manifest:
             problems.append(f"no scenario matches --only '{only}'")
-    slugs = [e["slug"] for e in manifest]
-    for slug in sorted({s for s in slugs if slugs.count(s) > 1}):
-        problems.append(f"duplicate slug: {slug}")
+        slugs = [e["slug"] for e in manifest]
     # Every entry, skipped or without images, carries the geometry the harness wrote: points equal to size, and a scale.
     for e in manifest:
         size, points = e.get("size") or {}, e.get("points")
