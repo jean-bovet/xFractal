@@ -708,7 +708,14 @@ wait_for() {   # $1 = a file with something in it (a pid), $2 = tenths of a seco
 wait_gate() {   # $1 = a file a stub touched (empty), $2 = tenths of a second (100)
     local i; for i in $(seq 1 "${2:-100}"); do [ -e "$1" ] && return 0; sleep 0.1; done; return 1
 }
-kill_if_alive() { kill -0 "$1" 2>/dev/null && kill -KILL "$1" 2>/dev/null; return 0; }
+# A recorded pid is killed only while it is still the process first seen: its start time is kept beside the pid file.
+note_start() { [ -s "$1" ] && lstart_of "$(cat "$1")" > "$1.lstart" 2>/dev/null; return 0; }
+kill_if_same() {   # $1 = a pid file
+    local pid; [ -s "$1" ] && [ -s "$1.lstart" ] || return 0
+    pid="$(cat "$1")"
+    [ "$(lstart_of "$pid" 2>/dev/null)" = "$(cat "$1.lstart")" ] && kill -KILL "$pid" 2>/dev/null
+    return 0
+}
 lock_is_held() { ! /usr/bin/lockf -k -s -t 0 "$XFRACTAL_SNAPSHOT_LOCK" true; }
 sim_is_booted() { grep -q '"state": "Booted"' "$STUB_STATE"; }
 grep_not() { ! grep -q "$1" "$2"; }
@@ -754,14 +761,15 @@ cleanup_hang() {   # $1 = case, $2 = pool|fallback, $3 = "" (no signal) or TERM 
     "$TREE/scripts/snapshot-gallery.sh" --no-open > "$T/out.log" 2>&1 &
     local pid=$! i
     if [ -n "$sig" ]; then wait_for "$T/xcb.pid"; kill -TERM "$(script_pid)"; fi
-    wait_for "$pidfile" 300
+    wait_for "$pidfile" 300; wait_for "$child" 20
+    note_start "$pidfile"; note_start "$child"
     for i in $(seq 1 60); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done   # 6 s from the hang
     expect "$name" "the run ended within 6 s" bash -c '! kill -0 "$0" 2>/dev/null' "$pid"
     for i in $(seq 1 20); do kill -0 "$(cat "$child" 2>/dev/null || echo 0)" 2>/dev/null || break; sleep 0.1; done
     expect "$name" "the hung step was killed" dead "$pidfile"
     expect "$name" "and what it started" dead "$child"
-    kill_if_alive "$pid"; [ -s "$pidfile" ] && kill_if_alive "$(cat "$pidfile")"
-    [ -s "$child" ] && kill_if_alive "$(cat "$child")"
+    kill -KILL "$pid" 2>/dev/null
+    kill_if_same "$pidfile"; kill_if_same "$child"
     wait "$pid"; local status=$?
     unset STUB_RELEASE_HANG STUB_SHUTDOWN_HANG STUB_TEST_BLOCK
     if [ -z "$sig" ]; then expect "$name" "exits 1" [ "$status" = 1 ]; else expect "$name" "exits 143 (the signal decides)" [ "$status" = 143 ]; fi

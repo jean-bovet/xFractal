@@ -415,7 +415,7 @@ sys.exit(0 if rc == 0 else 1)' "$@"
 }
 
 cleanup() {
-    local status=$? rc
+    local status=$? rc   # first: $? is the exit status being handled (the traps above already ignore every signal)
     # Once the cleanup has started it ignores every INT, TERM and HUP (a Ctrl-C or a closed terminal often sends more
     # than one, and one to the whole process group): the lease is always given back. An ignored signal is inherited as
     # ignored by every command started below. Each step has a limit (CLEANUP_LIMIT) and is killed at it.
@@ -466,9 +466,11 @@ cleanup() {
 }
 BY_SIGNAL=""
 trap cleanup EXIT
-trap 'BY_SIGNAL=130; exit 130' INT
-trap 'BY_SIGNAL=143; exit 143' TERM
-trap 'BY_SIGNAL=129; exit 129' HUP
+# Each trap ignores the three signals first, so a second signal between the first and the cleanup's own `trap ''` runs
+# no other trap (which could skip the cleanup or change the status).
+trap "trap '' INT TERM HUP; BY_SIGNAL=130; exit 130" INT
+trap "trap '' INT TERM HUP; BY_SIGNAL=143; exit 143" TERM
+trap "trap '' INT TERM HUP; BY_SIGNAL=129; exit 129" HUP
 
 cd "$ROOT"
 
